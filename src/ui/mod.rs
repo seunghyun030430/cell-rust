@@ -27,8 +27,8 @@ use neural::{
 };
 use panels::{
     CellListState, cell_list_filter_keys, draw_cell_preview, scroll_right_panel, setup_ui,
-    update_cell_detail_menu, update_cell_list_text, update_cell_preview_nodes, update_info_text,
-    update_stats_text,
+    track_cursor_over_ui, update_cell_detail_menu, update_cell_list_text,
+    update_cell_preview_nodes, update_info_text, update_stats_text,
 };
 use selection::{highlight_selected, pick_cell};
 use theme::style_buttons;
@@ -36,6 +36,10 @@ use theme::style_buttons;
 /// 현재 선택된 셀
 #[derive(Resource, Default)]
 pub struct Selection(pub Option<Entity>);
+
+/// 마우스 커서가 UI 패널 위에 있는지. 카메라가 패널 위 스크롤/조작을 무시하는 데 쓴다.
+#[derive(Resource, Default)]
+pub struct CursorOverUi(pub bool);
 
 /// SPACE 일시정지, 1~4 배속
 fn time_controls(keys: Res<ButtonInput<KeyCode>>, mut vtime: ResMut<Time<Virtual>>) {
@@ -64,6 +68,7 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Selection>()
             .init_resource::<CellListState>()
+            .init_resource::<CursorOverUi>()
             .init_resource::<StatHistory>()
             .init_gizmo_group::<NeuralHud>()
             .add_systems(
@@ -101,10 +106,16 @@ impl Plugin for UiPlugin {
                 )
                     .in_set(SimSet::Ui),
             )
-            // 시계열 통계(charts)는 별도 묶음으로 등록 (위 튜플 길이 한계 회피)
+            // 시계열 통계(charts)·커서 추적은 별도 묶음으로 등록 (위 튜플 길이 한계 회피)
             .add_systems(
                 Update,
-                (sample_history, draw_stat_charts, update_stats_legend).in_set(SimSet::Ui),
+                (
+                    sample_history,
+                    draw_stat_charts,
+                    update_stats_legend,
+                    track_cursor_over_ui,
+                )
+                    .in_set(SimSet::Ui),
             );
     }
 }

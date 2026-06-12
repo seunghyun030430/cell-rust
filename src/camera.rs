@@ -51,6 +51,7 @@ fn control_camera(
     keys: Res<ButtonInput<KeyCode>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
     mouse_scroll: Res<AccumulatedMouseScroll>,
+    over_ui: Res<crate::ui::CursorOverUi>,
     mut orbit: ResMut<OrbitCamera>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
 ) {
@@ -63,9 +64,12 @@ fn control_camera(
             (orbit.pitch - mouse_motion.delta.y * 0.005).clamp(-1.5, 1.5);
     }
 
-    // 스크롤: 줌 (한 번에 너무 확 당겨지지 않도록 천천히)
-    let zoom = (mouse_scroll.delta.y * 0.03).clamp(-0.2, 0.2);
-    orbit.distance = (orbit.distance * (1.0 - zoom)).clamp(10.0, 1100.0);
+    // 스크롤: 줌 (한 번에 너무 확 당겨지지 않도록 천천히).
+    // 커서가 패널 위면 줌 대신 패널 스크롤(ui::scroll_right_panel)이 처리한다.
+    if !over_ui.0 {
+        let zoom = (mouse_scroll.delta.y * 0.03).clamp(-0.2, 0.2);
+        orbit.distance = (orbit.distance * (1.0 - zoom)).clamp(10.0, 1100.0);
+    }
 
     // WASD: 수평 이동, R/F: 상하 이동
     let rot = Quat::from_euler(EulerRot::YXZ, orbit.yaw, 0.0, 0.0);

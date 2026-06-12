@@ -4,13 +4,13 @@
 use bevy::prelude::*;
 
 use crate::brain::{
-    Brain, CORE_INPUTS, IN_DEPTH, IN_ENERGY, IN_GROWTH, IN_LIGHT, IN_SMELL_PREY, IN_SMELL_THREAT,
-    IN_SPEED, IN_TEMP, IN_TOUCH,
+    Brain, CORE_INPUTS, IN_ANGVEL, IN_DEPTH, IN_ENERGY, IN_GROWTH, IN_HEADING, IN_LIGHT,
+    IN_SMELL_PREY, IN_SMELL_THREAT, IN_SPEED, IN_TEMP, IN_TOUCH,
 };
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
-use crate::physics::Velocity;
+use crate::physics::{AngularVelocity, Velocity};
 use crate::spatial::SpatialGrid;
 
 /// 상호작용 판정에 필요한 다른 셀의 요약 정보
@@ -65,17 +65,27 @@ fn proximity(dist: f32, range: f32) -> f32 {
 /// 감각 수집 → 신경망 사고 → 추진 벡터 결정.
 /// 시각은 **임의 방향·개수의 전방 원뿔형 눈**(빛 의존)이고, 후각은 무방향, 촉각은 근거리.
 /// 코어 입력엔 에너지(배고픔 대체)와 이동속도(자기감각)도 들어간다.
-fn sense_and_think(mut cells: Query<(Entity, &Transform, &Dna, &mut Brain, &mut Cell, &Velocity)>) {
+fn sense_and_think(
+    mut cells: Query<(
+        Entity,
+        &Transform,
+        &Dna,
+        &mut Brain,
+        &mut Cell,
+        &Velocity,
+        &AngularVelocity,
+    )>,
+) {
     // 1차 패스: 살아있는 모든 셀의 스냅샷 + 공간 격자
     let snapshots: Vec<Snapshot> = cells
         .iter()
-        .filter(|(_, _, _, _, cell, _)| cell.alive)
-        .map(|(e, t, dna, _, cell, _)| Snapshot::capture(e, t, dna, cell))
+        .filter(|(_, _, _, _, cell, _, _)| cell.alive)
+        .map(|(e, t, dna, _, cell, _, _)| Snapshot::capture(e, t, dna, cell))
         .collect();
     let grid = SpatialGrid::from_positions(SMELL_RANGE.max(16.0), snapshots.iter().map(|s| s.pos));
 
     // 2차 패스: 각 셀이 주변을 인지하고 사고
-    for (entity, transform, dna, mut brain, mut cell, velocity) in cells.iter_mut() {
+    for (entity, transform, dna, mut brain, mut cell, velocity, angvel) in cells.iter_mut() {
         if !cell.alive {
             continue;
         }
@@ -156,6 +166,9 @@ fn sense_and_think(mut cells: Query<(Entity, &Transform, &Dna, &mut Brain, &mut 
         inputs[IN_LIGHT] = light;
         inputs[IN_TEMP] = temp;
         inputs[IN_SPEED] = (velocity.0.length() / SPEED_REF).clamp(0.0, 1.0);
+        // 자기수용 감각: 회전 제어를 학습하도록 현재 각속도·전방 기울기를 되먹인다
+        inputs[IN_ANGVEL] = (angvel.0.length() / MAX_ANGVEL).clamp(0.0, 1.0);
+        inputs[IN_HEADING] = (rotation * Vec3::Z).y.clamp(-1.0, 1.0);
         inputs[IN_SMELL_PREY] = proximity(smell_prey, smell_r);
         inputs[IN_SMELL_THREAT] = proximity(smell_threat, smell_r);
         let touch_p = proximity(touch_dist, touch_r);

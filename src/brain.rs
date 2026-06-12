@@ -1,16 +1,17 @@
 //! 가변 토폴로지 재귀 신경망 (Elman RNN).
-//! 입력 = 코어 9 + **가변 눈 n**(개체마다 다름) + 직전 은닉 8(맥락).
+//! 입력 = 코어 11 + **가변 눈 n**(개체마다 다름) + 직전 은닉 8(맥락).
 //! 출력 = **가변 섬모 m**(섬모마다 활성 1개) + 고정 2(공격·번식).
 //! 눈/섬모가 돌연변이로 추가·삭제되면 W1 입력 컬럼 / W2 출력 블록을 삽입·삭제한다.
 //!
-//! 코어 입력 9: [에너지, 성장, 깊이, 빛, 온도, 이동속도, 후각:먹이, 후각:천적, 촉각]
+//! 코어 입력 11: [에너지, 성장, 깊이, 빛, 온도, 이동속도, 후각:먹이, 후각:천적, 촉각,
+//!               각속도, 방향(전방 pitch)] — 뒤 둘은 회전 제어용 자기수용 감각.
 //! 출력: [섬모0..섬모{m-1}, 공격, 번식]  — 섬모 활성으로 힘·토크가 창발한다.
 
 use bevy::prelude::Component;
 use rand::Rng;
 
 pub const N_HIDDEN: usize = 8;
-pub const CORE_INPUTS: usize = 9;
+pub const CORE_INPUTS: usize = 11;
 /// 섬모와 무관한 고정 출력 수 (공격·번식)
 pub const FIXED_OUTPUTS: usize = 2;
 pub const IN_ENERGY: usize = 0;
@@ -22,6 +23,10 @@ pub const IN_SPEED: usize = 5;
 pub const IN_SMELL_PREY: usize = 6;
 pub const IN_SMELL_THREAT: usize = 7;
 pub const IN_TOUCH: usize = 8;
+/// 각속도 크기(자기수용) — 회전을 스스로 감지해 제어
+pub const IN_ANGVEL: usize = 9;
+/// 전방 방향의 수직 성분(pitch, -1~1) — 위/아래로 얼마나 기울었는지
+pub const IN_HEADING: usize = 10;
 pub const MAX_EYES: usize = 8;
 
 pub fn input_count(n_eyes: usize) -> usize {

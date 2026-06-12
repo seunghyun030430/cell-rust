@@ -139,7 +139,9 @@ pub(super) fn draw_stat_charts(
         return; // 아직 샘플이 부족하면 프레임만
     }
     let max_v = max_v * 1.1;
-    let span = (HISTORY_LEN - 1) as f32;
+    // 현재 샘플 수로 가로폭을 채운다(채널은 함께 샘플링돼 길이가 같다). 가득 차면
+    // 자연스레 HISTORY_LEN 만큼의 슬라이딩 시간창이 된다. 오래된 게 왼쪽, 최신이 오른쪽.
+    let denom = (max_len - 1).max(1) as f32;
 
     for (i, buf) in hist.series.iter().enumerate() {
         let len = buf.len();
@@ -147,9 +149,9 @@ pub(super) fn draw_stat_charts(
             continue;
         }
         let color = channel_color(i);
+        let off = (max_len - len) as f32; // 더 늦게 추가된 채널은 오른쪽 정렬
         let pt = |j: usize, v: f32| {
-            let from_right = (len - 1 - j) as f32; // 0 = 최신(오른쪽 끝)
-            let x = x1 - (x1 - x0) * (from_right / span);
+            let x = x0 + (x1 - x0) * ((j as f32 + off) / denom);
             let y = y_bot - (y_bot - y_top) * (v / max_v).clamp(0.0, 1.0);
             to_world(Vec2::new(x, y))
         };

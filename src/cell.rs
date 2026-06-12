@@ -2,6 +2,7 @@
 //! 내부 상태(에너지/배고픔/성장/나이)와 대사를 담당한다.
 //! 이빨·섬모 같은 형질은 몸에 붙은 자식 메시로 실제로 보인다.
 
+use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 use rand::Rng;
 use std::collections::HashMap;
@@ -167,6 +168,10 @@ fn spawn_appendages(
     teeth: f32,
     cilia: &[(Vec3, Vec3, Vec3, f32)], // (부착위치 pos, 전방 fwd, 횡 trans, 파워)
 ) {
+    // 원거리 개체에선 부속기관을 컬링(LOD). 카메라 거리가 APPENDAGE_LOD_DIST 를 넘으면
+    // 엔진이 자동으로 그리지 않는다 — 섬모 2가닥×다수로 늘어난 메시를 줌아웃 시 절약.
+    let lod = || VisibilityRange::abrupt(0.0, APPENDAGE_LOD_DIST);
+
     // 이빨: 앞쪽(+Z)에 원뿔 다발. 형질이 강할수록 많고 길다.
     if teeth > 0.2 {
         let n = (1.0 + 5.0 * teeth) as usize;
@@ -185,6 +190,7 @@ fn spawn_appendages(
                     rotation: Quat::from_rotation_arc(Vec3::Y, dir),
                     scale: Vec3::new(0.14, len, 0.14),
                 },
+                lod(),
             ));
         }
     }
@@ -205,6 +211,7 @@ fn spawn_appendages(
                 scale: Vec3::new(thick, 0.3 + 0.7 * power, thick),
             },
             Cilium { base_rot: fwd_rot, phase: j as f32 * 0.7 },
+            lod(),
         ));
         // 횡추진 가닥 (짧다)
         let trans = trans.normalize_or(Vec3::X);
@@ -218,6 +225,7 @@ fn spawn_appendages(
                 scale: Vec3::new(thick * 0.8, 0.18 + 0.4 * power, thick * 0.8),
             },
             Cilium { base_rot: trans_rot, phase: j as f32 * 0.7 + 1.6 },
+            lod(),
         ));
     }
 }

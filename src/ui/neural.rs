@@ -106,6 +106,8 @@ fn node_label(layer: usize, index: usize, n_out: usize) -> String {
         "smell prey 후각:먹이",
         "smell threat 후각:천적",
         "touch 촉각",
+        "angvel 각속도",
+        "heading 전방기울기",
     ];
     match layer {
         0 if index < CORE_INPUTS => CORE[index].to_string(),
@@ -225,7 +227,7 @@ pub(super) fn setup_neural_ui(mut commands: Commands) {
             ));
         }
     }
-    // 호버 툴팁
+    // 호버 툴팁 — 패널/노드보다 항상 위에 뜨도록 높은 z-index (없으면 패널 뒤로 가려짐)
     commands.spawn((
         NeuralTooltip,
         Node {
@@ -235,6 +237,7 @@ pub(super) fn setup_neural_ui(mut commands: Commands) {
             ..default()
         },
         BackgroundColor(theme::TOOLTIP_BG),
+        bevy::ui::GlobalZIndex(100),
         Text::new(""),
         TextFont {
             font_size: 12.0,

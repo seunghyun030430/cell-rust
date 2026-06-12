@@ -107,8 +107,20 @@ pub(super) struct CellPreviewBody;
 #[derive(Component)]
 pub(super) struct CellPreviewFront;
 
+/// 몸체 뒤에 깔리는 드롭 섀도(입체감)
+#[derive(Component)]
+pub(super) struct CellPreviewShadow;
+
+/// 몸체 좌상단 스페큘러 하이라이트(구체처럼 보이게)
+#[derive(Component)]
+pub(super) struct CellPreviewHighlight;
+
 #[derive(Component)]
 pub(super) struct RightPanelScroll;
+
+/// 카메라가 "패널 위 스크롤"을 무시할 수 있도록 패널 영역을 표시한다.
+#[derive(Component)]
+pub(super) struct UiPanel;
 
 fn panel_node(left: bool, top_px: f32) -> Node {
     let mut node = Node {
@@ -137,7 +149,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
 
     // 좌측: 생태계 통계 (숫자) + 평균 형질 막대
     commands
-        .spawn((panel_node(true, 10.0), bg()))
+        .spawn((panel_node(true, 10.0), bg(), UiPanel))
         .with_children(|p| {
             p.spawn((
                 Text::new("..."),
@@ -181,6 +193,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
             panel_node(false, 10.0),
             bg(),
             RightPanelScroll,
+            UiPanel,
             ScrollPosition::default(),
         ))
         .with_children(|p| {
@@ -308,6 +321,17 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     DetailOnly,
                 ))
                 .with_children(|preview| {
+                    // 스폰 순서 = z순서(뒤→앞): 그림자 → 몸체 → 하이라이트 → 전방 표식
+                    preview.spawn((
+                        CellPreviewShadow,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
+                        Visibility::Hidden,
+                    ));
                     preview.spawn((
                         CellPreviewBody,
                         Node {
@@ -316,6 +340,16 @@ pub(super) fn setup_ui(mut commands: Commands) {
                             ..default()
                         },
                         BackgroundColor(Color::NONE),
+                        Visibility::Hidden,
+                    ));
+                    preview.spawn((
+                        CellPreviewHighlight,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            border_radius: BorderRadius::MAX,
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.22)),
                         Visibility::Hidden,
                     ));
                     preview.spawn((
@@ -451,6 +485,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                 ..default()
             },
             bg(),
+            UiPanel,
         ))
         .with_children(|p| {
             p.spawn((
@@ -678,6 +713,7 @@ pub(super) fn update_info_text(
     );
 }
 
+#[allow(clippy::type_complexity)]
 pub(super) fn update_cell_preview_nodes(
     selection: Res<Selection>,
     time: Res<Time>,
@@ -687,6 +723,23 @@ pub(super) fn update_cell_preview_nodes(
         (&mut Node, &mut Visibility),
         (With<CellPreviewFront>, Without<CellPreviewBody>),
     >,
+    mut shadow: Query<
+        (&mut Node, &mut Visibility),
+        (
+            With<CellPreviewShadow>,
+            Without<CellPreviewBody>,
+            Without<CellPreviewFront>,
+        ),
+    >,
+    mut highlight: Query<
+        (&mut Node, &mut Visibility),
+        (
+            With<CellPreviewHighlight>,
+            Without<CellPreviewBody>,
+            Without<CellPreviewFront>,
+            Without<CellPreviewShadow>,
+        ),
+    >,
 ) {
     let Ok((mut body_node, mut body_bg, mut body_vis)) = body.single_mut() else {
         return;
@@ -694,15 +747,19 @@ pub(super) fn update_cell_preview_nodes(
     let Ok((mut front_node, mut front_vis)) = front.single_mut() else {
         return;
     };
-
-    let Some(entity) = selection.0 else {
-        *body_vis = Visibility::Hidden;
-        *front_vis = Visibility::Hidden;
+    let Ok((mut shadow_node, mut shadow_vis)) = shadow.single_mut() else {
         return;
     };
-    let Ok((dna, cell)) = cells.get(entity) else {
+    let Ok((mut hi_node, mut hi_vis)) = highlight.single_mut() else {
+        return;
+    };
+
+    let visible = selection.0.and_then(|e| cells.get(e).ok());
+    let Some((dna, cell)) = visible else {
         *body_vis = Visibility::Hidden;
         *front_vis = Visibility::Hidden;
+        *shadow_vis = Visibility::Hidden;
+        *hi_vis = Visibility::Hidden;
         return;
     };
 
@@ -710,12 +767,28 @@ pub(super) fn update_cell_preview_nodes(
         .min(PREVIEW_H * 0.72)
         .min(PREVIEW_W * 0.56);
     let center = Vec2::new(PREVIEW_W * 0.5, PREVIEW_H * 0.5 + 4.0);
+
+    // 드롭 섀도: 몸체와 같은 크기, 우하단으로 살짝 밀어 입체감을 준다
+    shadow_node.left = Val::Px(center.x - diameter * 0.5 + 4.0);
+    shadow_node.top = Val::Px(center.y - diameter * 0.5 + 6.0);
+    shadow_node.width = Val::Px(diameter);
+    shadow_node.height = Val::Px(diameter);
+    *shadow_vis = Visibility::Visible;
+
     body_node.left = Val::Px(center.x - diameter * 0.5);
     body_node.top = Val::Px(center.y - diameter * 0.5);
     body_node.width = Val::Px(diameter);
     body_node.height = Val::Px(diameter);
     *body_bg = BackgroundColor(dna.color());
     *body_vis = Visibility::Visible;
+
+    // 좌상단 스페큘러 하이라이트: 광원을 암시해 구체처럼 보이게
+    let hi_d = diameter * 0.42;
+    hi_node.left = Val::Px(center.x - diameter * 0.20 - hi_d * 0.5);
+    hi_node.top = Val::Px(center.y - diameter * 0.22 - hi_d * 0.5);
+    hi_node.width = Val::Px(hi_d);
+    hi_node.height = Val::Px(hi_d);
+    *hi_vis = Visibility::Visible;
 
     let angle = time.elapsed_secs() * 0.45;
     let r = diameter * 0.34;
@@ -852,6 +925,20 @@ fn preview_rect(
 
 fn project_preview(v: Vec3, center: Vec2, scale: f32) -> Vec2 {
     center + Vec2::new(v.x, -v.y) * scale
+}
+
+/// 커서가 어느 UI 패널 위에 있는지 매 프레임 갱신 → 카메라가 패널 위 스크롤(줌)을 무시한다.
+pub(super) fn track_cursor_over_ui(
+    window: Single<&Window>,
+    panels: Query<(&ComputedNode, &UiGlobalTransform), With<UiPanel>>,
+    mut over: ResMut<super::CursorOverUi>,
+) {
+    over.0 = match window.cursor_position() {
+        Some(cursor) => panels
+            .iter()
+            .any(|(node, transform)| cursor_in_rect(cursor, ui_node_rect(node, transform))),
+        None => false,
+    };
 }
 
 pub(super) fn scroll_right_panel(
