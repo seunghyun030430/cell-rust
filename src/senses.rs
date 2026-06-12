@@ -80,7 +80,6 @@ fn sense_and_think(mut cells: Query<(Entity, &Transform, &Dna, &mut Brain, &mut 
             continue;
         }
         if dna.is_sessile() {
-            cell.thrust = Vec3::ZERO;
             cell.attack_intent = true;
             cell.reproduce_intent = true;
             continue;
@@ -167,7 +166,7 @@ fn sense_and_think(mut cells: Query<(Entity, &Transform, &Dna, &mut Brain, &mut 
                 proximity(eye_prey[k], eye_range[k]) - proximity(eye_threat[k], eye_range[k]);
         }
 
-        cell.thrust = brain.think(&dna.brain, inputs);
+        brain.think(&dna.brain, inputs);
         cell.attack_intent = brain.wants_attack();
         cell.reproduce_intent = brain.wants_reproduce();
     }

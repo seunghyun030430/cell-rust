@@ -3,17 +3,18 @@
 //! 선택한 유영성 개체는 우측 패널 아래에 신경망 발화 그래프가 표시된다.
 
 use bevy::camera::visibility::RenderLayers;
-use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
 /// 신경망 HUD 전용 기즈모 그룹. render_layers=1 로 두어 2D HUD 카메라에만 그려진다.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct NeuralHud;
 
-use crate::brain::{self, Brain, CORE_INPUTS, MAX_EYES, N_HIDDEN, N_OUTPUTS};
+use crate::brain::{self, Brain, CORE_INPUTS, FIXED_OUTPUTS, MAX_EYES, N_HIDDEN};
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
+use crate::physics::Velocity;
 use crate::senses::Snapshot;
 use crate::stats::SimStats;
 
@@ -42,6 +43,12 @@ struct NeuralTooltip;
 #[derive(Component)]
 struct NeuralBackdrop;
 
+#[derive(Component)]
+struct NeuralHudSlot;
+
+#[derive(Component)]
+struct RightPanelScroll;
+
 /// 막대 그래프의 채움 노드. 어떤 수치를 나타내는지 Metric 으로 식별한다.
 #[derive(Component, Clone, Copy)]
 struct BarFill(Metric);
@@ -59,7 +66,14 @@ enum Metric {
     AvgSpeed,
     AvgSize,
     SelEnergy,
+    SelCapacity,
     SelGrowth,
+    SelDepth,
+    SelLight,
+    SelWaterTemp,
+    SelActualSpeed,
+    SelHeading,
+    SelPitch,
     SelSize,
     SelCilia,
     SelSpeed,
@@ -78,7 +92,14 @@ fn metric_color(m: Metric) -> Color {
     use Metric::*;
     match m {
         AvgEnergy | SelEnergy => Color::srgb(0.3, 0.85, 0.4),
+        SelCapacity => Color::srgb(0.65, 0.95, 0.55),
         SelGrowth => Color::srgb(0.4, 0.85, 1.0),
+        SelDepth => Color::srgb(0.25, 0.45, 0.95),
+        SelLight => Color::srgb(1.0, 0.9, 0.35),
+        SelWaterTemp => Color::srgb(0.95, 0.35, 0.45),
+        SelActualSpeed => Color::srgb(0.95, 0.65, 0.25),
+        SelHeading => Color::srgb(0.5, 0.85, 0.95),
+        SelPitch => Color::srgb(0.7, 0.75, 0.95),
         AvgPhoto | SelPhoto => Color::srgb(0.3, 0.85, 0.35),
         AvgTeeth | SelTeeth => Color::srgb(0.9, 0.3, 0.25),
         AvgSucker | SelSucker => Color::srgb(0.35, 0.45, 0.95),
@@ -93,8 +114,25 @@ fn metric_color(m: Metric) -> Color {
     }
 }
 
+fn facing_angles(transform: &Transform) -> (f32, f32) {
+    let forward = (transform.rotation * Vec3::Z).normalize_or(Vec3::Z);
+    let heading = forward.x.atan2(forward.z).to_degrees();
+    let pitch = forward.y.clamp(-1.0, 1.0).asin().to_degrees();
+    (heading, pitch)
+}
+
+fn heading_ratio(transform: &Transform) -> f32 {
+    let forward = (transform.rotation * Vec3::Z).normalize_or(Vec3::Z);
+    (forward.x.atan2(forward.z) + std::f32::consts::PI) / std::f32::consts::TAU
+}
+
+fn pitch_ratio(transform: &Transform) -> f32 {
+    let forward = (transform.rotation * Vec3::Z).normalize_or(Vec3::Z);
+    (forward.y.clamp(-1.0, 1.0).asin() + std::f32::consts::FRAC_PI_2) / std::f32::consts::PI
+}
+
 /// 막대 길이 비율 (0~1). 선택 개체가 없으면 Sel* 는 0.
-fn metric_value(m: Metric, stats: &SimStats, sel: Option<(&Dna, &Cell)>) -> f32 {
+fn metric_value(m: Metric, stats: &SimStats, sel: Option<(&Dna, &Cell, &Transform, &Velocity)>) -> f32 {
     use Metric::*;
     let v = match m {
         AvgEnergy => stats.avg_energy_ratio,
@@ -103,16 +141,23 @@ fn metric_value(m: Metric, stats: &SimStats, sel: Option<(&Dna, &Cell)>) -> f32 
         AvgSucker => stats.avg_sucker,
         AvgEyes => (stats.avg_eyes / MAX_EYES as f32).min(1.0),
         AvgSmell => stats.avg_smell,
-        AvgCilia => stats.avg_cilia,
+        AvgCilia => (stats.avg_cilia / 4.0).min(1.0),
         AvgSpeed => stats.avg_speed,
         AvgSize => stats.avg_size,
         _ => {
-            let Some((dna, cell)) = sel else { return 0.0 };
+            let Some((dna, cell, transform, velocity)) = sel else { return 0.0 };
             match m {
                 SelEnergy => cell.energy_ratio(),
+                SelCapacity => (cell.capacity / 200.0).clamp(0.0, 1.0),
                 SelGrowth => cell.growth,
+                SelDepth => (-transform.translation.y / DEPTH).clamp(0.0, 1.0),
+                SelLight => light_at(transform.translation.y),
+                SelWaterTemp => temperature_at(transform.translation.y),
+                SelActualSpeed => (velocity.0.length() / SPEED_REF).clamp(0.0, 1.0),
+                SelHeading => heading_ratio(transform),
+                SelPitch => pitch_ratio(transform),
                 SelSize => dna.size,
-                SelCilia => dna.cilia,
+                SelCilia => (dna.cilia_power() / 4.0).min(1.0),
                 SelSpeed => dna.speed,
                 SelDensity => dna.density,
                 SelPhoto => dna.photosynthesis,
@@ -143,6 +188,8 @@ fn panel_node(left: bool, top_px: f32) -> Node {
         node.left = Val::Px(10.0);
     } else {
         node.right = Val::Px(10.0);
+        node.bottom = Val::Px(10.0);
+        node.overflow = Overflow::scroll_y();
     }
     node
 }
@@ -181,7 +228,9 @@ fn setup_ui(mut commands: Commands) {
     });
 
     // 우측: 선택 개체 (숫자) + 상태/형질 막대
-    commands.spawn((panel_node(false, 10.0), bg())).with_children(|p| {
+    commands
+        .spawn((panel_node(false, 10.0), bg(), RightPanelScroll, ScrollPosition::default()))
+        .with_children(|p| {
         p.spawn((
             Text::new("Click a cell to inspect"),
             TextFont { font_size: 13.0, ..default() },
@@ -196,7 +245,14 @@ fn setup_ui(mut commands: Commands) {
         ));
         for (label, metric) in [
             ("energy", Metric::SelEnergy),
+            ("capacity", Metric::SelCapacity),
             ("growth", Metric::SelGrowth),
+            ("depth", Metric::SelDepth),
+            ("light", Metric::SelLight),
+            ("temp", Metric::SelWaterTemp),
+            ("move", Metric::SelActualSpeed),
+            ("yaw", Metric::SelHeading),
+            ("pitch", Metric::SelPitch),
         ] {
             spawn_bar(p, label, metric);
         }
@@ -209,7 +265,7 @@ fn setup_ui(mut commands: Commands) {
         for (label, metric) in [
             ("size", Metric::SelSize),
             ("cilia", Metric::SelCilia),
-            ("speed", Metric::SelSpeed),
+            ("speed dna", Metric::SelSpeed),
             ("density", Metric::SelDensity),
             ("photo", Metric::SelPhoto),
             ("teeth", Metric::SelTeeth),
@@ -217,10 +273,20 @@ fn setup_ui(mut commands: Commands) {
             ("eyes", Metric::SelEyes),
             ("smell", Metric::SelSmell),
             ("touch", Metric::SelTouch),
-            ("temp", Metric::SelTemp),
+            ("pref temp", Metric::SelTemp),
         ] {
             spawn_bar(p, label, metric);
         }
+        p.spawn((
+            NeuralHudSlot,
+            Node {
+                width: Val::Px(HUD_BW),
+                height: Val::Px(HUD_BH),
+                margin: UiRect::top(Val::Px(8.0)),
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ));
     });
 
     // 하단: 조작법
@@ -281,7 +347,7 @@ fn spawn_bar(parent: &mut ChildSpawnerCommands, label: &str, metric: Metric) {
 fn update_bars(
     stats: Res<SimStats>,
     selection: Res<Selection>,
-    cells: Query<(&Dna, &Cell)>,
+    cells: Query<(&Dna, &Cell, &Transform, &Velocity)>,
     mut bars: Query<(&BarFill, &mut Node)>,
 ) {
     let sel = selection.0.and_then(|e| cells.get(e).ok());
@@ -380,14 +446,14 @@ fn pick_cell(
 /// 우측 패널(숫자) 갱신 + 사라진 개체 선택 해제
 fn update_info_text(
     mut selection: ResMut<Selection>,
-    cells: Query<(&Dna, &Cell, &Transform)>,
+    cells: Query<(&Dna, &Cell, &Transform, &Velocity)>,
     mut text: Single<&mut Text, With<InfoText>>,
 ) {
     let Some(entity) = selection.0 else {
         text.0 = "Click a cell to inspect".into();
         return;
     };
-    let Ok((dna, cell, transform)) = cells.get(entity) else {
+    let Ok((dna, cell, transform, velocity)) = cells.get(entity) else {
         selection.0 = None;
         text.0 = "(cell died)".into();
         return;
@@ -398,18 +464,30 @@ fn update_info_text(
         "MOTILE - recurrent neural net below"
     };
     let on = |b: bool| if b { "ON" } else { "off" };
+    let temp = temperature_at(transform.translation.y);
+    let speed = velocity.0.length();
+    let (heading, pitch) = facing_angles(transform);
     text.0 = format!(
         "SELECTED CELL  gen {}\n\
          {}\n\
-         age {:.0}s  depth {:.0}m  light {:.2}\n\
-         eyes {} (variable)\n\
+         energy {:.0}/{:.0}  age {:.0}s\n\
+         depth {:.0}m  light {:.2}  temp {:.2}\n\
+         move {:.1}  yaw {:+.0}deg  pitch {:+.0}deg\n\
+         eyes {}  cilia {} (variable)\n\
          decision: attack {}  reproduce {}",
         cell.generation,
         motility,
+        cell.energy,
+        cell.capacity,
         cell.age,
         -transform.translation.y,
         light_at(transform.translation.y),
+        temp,
+        speed,
+        heading,
+        pitch,
         dna.eye_count(),
+        dna.cilia_count(),
         on(cell.attack_intent),
         on(cell.reproduce_intent),
     );
@@ -430,24 +508,50 @@ fn highlight_selected(
     );
 }
 
-// 신경망 HUD 박스 크기/여백 (화면 우하단, 위쪽 px 좌표계)
-const HUD_BW: f32 = 380.0;
-const HUD_BH: f32 = 300.0;
-const HUD_MARGIN: f32 = 24.0;
+// 신경망 HUD 슬롯 크기. 우측 패널 안쪽 폭에 맞춰 작은 화면에서도 같은 흐름으로 스크롤된다.
+const HUD_BW: f32 = 212.0;
+const HUD_BH: f32 = 220.0;
+const HUD_PAD_X: f32 = 28.0;
+const HUD_PAD_Y: f32 = 22.0;
+const SCROLL_LINE_PX: f32 = 21.0;
 
-/// 노드 중심을 화면 픽셀(좌상단 원점)로 반환. 입력 열의 개수(input_count)는 눈 수에 따라 변한다.
-fn neural_node_px(layer: usize, i: usize, input_count: usize, w: f32, h: f32) -> Vec2 {
-    let right = w - HUD_MARGIN;
-    let left = right - HUD_BW;
-    let bottom = h - HUD_MARGIN;
-    let top = bottom - HUD_BH;
-    let col_x = [left + 40.0, left + HUD_BW * 0.5, right - 40.0];
-    let counts = [input_count, N_HIDDEN, N_OUTPUTS];
+fn ui_node_rect(node: &ComputedNode, transform: &UiGlobalTransform) -> Rect {
+    let (_, _, center) = transform.to_scale_angle_translation();
+    Rect::from_center_size(center, node.size)
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y
+}
+
+fn cursor_in_rect(cursor: Vec2, rect: Rect) -> bool {
+    cursor.x >= rect.min.x && cursor.x <= rect.max.x && cursor.y >= rect.min.y && cursor.y <= rect.max.y
+}
+
+fn neural_hud_rect(
+    slot: &Query<(&ComputedNode, &UiGlobalTransform), With<NeuralHudSlot>>,
+    panel: &Query<(&ComputedNode, &UiGlobalTransform), With<RightPanelScroll>>,
+) -> Option<Rect> {
+    let (slot_node, slot_transform) = slot.single().ok()?;
+    let (panel_node, panel_transform) = panel.single().ok()?;
+    let slot_rect = ui_node_rect(slot_node, slot_transform);
+    let panel_rect = ui_node_rect(panel_node, panel_transform);
+    rects_overlap(slot_rect, panel_rect).then_some(slot_rect)
+}
+
+/// 노드 중심을 화면 픽셀(좌상단 원점)로 반환. 입력/출력 열 개수는 눈·섬모 수에 따라 변한다.
+fn neural_node_px(layer: usize, i: usize, n_in: usize, n_out: usize, rect: Rect) -> Vec2 {
+    let col_x = [
+        rect.min.x + HUD_PAD_X,
+        (rect.min.x + rect.max.x) * 0.5,
+        rect.max.x - HUD_PAD_X,
+    ];
+    let counts = [n_in, N_HIDDEN, n_out];
     let n = counts[layer];
     let cy = if n <= 1 {
-        (top + bottom) * 0.5
+        (rect.min.y + rect.max.y) * 0.5
     } else {
-        top + 26.0 + (HUD_BH - 52.0) * (i as f32 / (n - 1) as f32)
+        rect.min.y + HUD_PAD_Y + (rect.height() - HUD_PAD_Y * 2.0) * (i as f32 / (n - 1) as f32)
     };
     Vec2::new(col_x[layer], cy)
 }
@@ -456,12 +560,12 @@ fn activation_of(brain: &Brain, layer: usize, index: usize) -> f32 {
     match layer {
         0 => brain.input.get(index).copied().unwrap_or(0.0),
         1 => brain.hidden[index],
-        _ => brain.output[index],
+        _ => brain.output.get(index).copied().unwrap_or(0.0),
     }
 }
 
-/// 노드 호버 툴팁에 띄울 설명 (눈은 가변이라 번호로)
-fn node_label(layer: usize, index: usize) -> String {
+/// 노드 호버 툴팁에 띄울 설명 (눈·섬모는 가변이라 번호로). n_out = 출력 노드 수.
+fn node_label(layer: usize, index: usize, n_out: usize) -> String {
     const CORE: [&str; CORE_INPUTS] = [
         "energy 에너지", "growth 성장", "depth 깊이", "light 빛", "temp 수온",
         "speed 이동속도", "smell prey 후각:먹이", "smell threat 후각:천적", "touch 촉각",
@@ -470,9 +574,10 @@ fn node_label(layer: usize, index: usize) -> String {
         0 if index < CORE_INPUTS => CORE[index].to_string(),
         0 => format!("eye {} 눈", index - CORE_INPUTS),
         1 => "hidden 은닉뉴런".to_string(),
-        _ => ["swim X 유영", "swim Y 유영", "swim Z 유영", "attack 공격의지", "reproduce 번식의지"]
-            [index]
-            .to_string(),
+        _ if index + 2 == n_out => "attack 공격의지".to_string(),
+        _ if index + 1 == n_out => "reproduce 번식의지".to_string(),
+        _ if index % 2 == 0 => format!("cilia {} fwd 전방추진", index / 2),
+        _ => format!("cilia {} trans 횡추진", index / 2),
     }
 }
 
@@ -483,6 +588,8 @@ fn draw_neural_net(
     selection: Res<Selection>,
     window: Single<&Window>,
     cells: Query<(&Dna, &Brain), With<Cell>>,
+    slot: Query<(&ComputedNode, &UiGlobalTransform), With<NeuralHudSlot>>,
+    panel: Query<(&ComputedNode, &UiGlobalTransform), With<RightPanelScroll>>,
     mut gizmos: Gizmos<NeuralHud>,
 ) {
     let Some(entity) = selection.0 else { return };
@@ -492,20 +599,18 @@ fn draw_neural_net(
     }
     let (w, h) = (window.width(), window.height());
     let to_world = |p: Vec2| Vec2::new(p.x - w * 0.5, h * 0.5 - p.y);
+    let Some(rect) = neural_hud_rect(&slot, &panel) else { return };
     let n_eyes = dna.eyes.len();
     let n_in = CORE_INPUTS + n_eyes;
+    let n_out = brain.output.len();
     let stride = brain::w1_stride(n_eyes);
 
     // 프레임
-    let right = w - HUD_MARGIN;
-    let left = right - HUD_BW;
-    let bottom = h - HUD_MARGIN;
-    let top = bottom - HUD_BH;
     let corners = [
-        Vec2::new(left, top),
-        Vec2::new(right, top),
-        Vec2::new(right, bottom),
-        Vec2::new(left, bottom),
+        Vec2::new(rect.min.x, rect.min.y),
+        Vec2::new(rect.max.x, rect.min.y),
+        Vec2::new(rect.max.x, rect.max.y),
+        Vec2::new(rect.min.x, rect.max.y),
     ];
     let frame = Color::srgba(0.5, 0.8, 1.0, 0.55);
     for k in 0..4 {
@@ -515,21 +620,21 @@ fn draw_neural_net(
     let (w1, w2) = (&dna.brain.w1, &dna.brain.w2);
     // 연결선: 입력 → 은닉
     for hh in 0..N_HIDDEN {
-        let hp = to_world(neural_node_px(1, hh, n_in, w, h));
+        let hp = to_world(neural_node_px(1, hh, n_in, n_out, rect));
         for i in 0..n_in {
             gizmos.line_2d(
-                to_world(neural_node_px(0, i, n_in, w, h)),
+                to_world(neural_node_px(0, i, n_in, n_out, rect)),
                 hp,
                 conn_color(w1[hh * stride + i] * brain.input[i]),
             );
         }
     }
-    // 연결선: 은닉 → 출력
-    for o in 0..N_OUTPUTS {
-        let op = to_world(neural_node_px(2, o, n_in, w, h));
+    // 연결선: 은닉 → 출력 (섬모마다 + 공격·번식)
+    for o in 0..n_out {
+        let op = to_world(neural_node_px(2, o, n_in, n_out, rect));
         for hh in 0..N_HIDDEN {
             gizmos.line_2d(
-                to_world(neural_node_px(1, hh, n_in, w, h)),
+                to_world(neural_node_px(1, hh, n_in, n_out, rect)),
                 op,
                 conn_color(w2[o * N_HIDDEN + hh] * brain.hidden[hh]),
             );
@@ -552,7 +657,11 @@ fn setup_neural_ui(mut commands: Commands) {
         Visibility::Hidden,
     ));
     // 입력 노드는 최대치(코어 + 최대 눈 수)만큼 미리 만들어 두고, 눈 수에 맞춰 보여준다
-    for (layer, n) in [(0u8, CORE_INPUTS + MAX_EYES), (1, N_HIDDEN), (2, N_OUTPUTS)] {
+    for (layer, n) in [
+        (0u8, CORE_INPUTS + MAX_EYES),
+        (1, N_HIDDEN),
+        (2, FIXED_OUTPUTS + MAX_CILIA * brain::MODES_PER_CILIUM),
+    ] {
         for i in 0..n {
             commands.spawn((
                 NeuralNode { layer, index: i as u8 },
@@ -589,6 +698,8 @@ fn update_neural_ui(
     window: Single<&Window>,
     selection: Res<Selection>,
     cells: Query<(&Dna, &Brain)>,
+    slot: Query<(&ComputedNode, &UiGlobalTransform), With<NeuralHudSlot>>,
+    panel: Query<(&ComputedNode, &UiGlobalTransform), With<RightPanelScroll>>,
     mut nodes: Query<(&NeuralNode, &mut Node, &mut BackgroundColor, &mut Visibility), Without<NeuralTooltip>>,
     mut tooltip: Query<
         (&mut Node, &mut Text, &mut Visibility),
@@ -617,29 +728,40 @@ fn update_neural_ui(
         return;
     };
 
-    let (w, h) = (window.width(), window.height());
+    let Some(rect) = neural_hud_rect(&slot, &panel) else {
+        for (_, _, _, mut vis) in nodes.iter_mut() {
+            *vis = Visibility::Hidden;
+        }
+        if let Ok((_, _, mut tvis)) = tooltip.single_mut() {
+            *tvis = Visibility::Hidden;
+        }
+        if let Ok((_, mut bvis)) = backdrop.single_mut() {
+            *bvis = Visibility::Hidden;
+        }
+        return;
+    };
 
     // 배경 패널을 그래프 박스보다 약간 크게 깔아 둔다
     if let Ok((mut bnode, mut bvis)) = backdrop.single_mut() {
-        let pad = 8.0;
-        bnode.left = Val::Px(w - HUD_MARGIN - HUD_BW - pad);
-        bnode.top = Val::Px(h - HUD_MARGIN - HUD_BH - pad);
-        bnode.width = Val::Px(HUD_BW + 2.0 * pad);
-        bnode.height = Val::Px(HUD_BH + 2.0 * pad);
+        bnode.left = Val::Px(rect.min.x);
+        bnode.top = Val::Px(rect.min.y);
+        bnode.width = Val::Px(rect.width());
+        bnode.height = Val::Px(rect.height());
         *bvis = Visibility::Visible;
     }
     let cursor = window.cursor_position();
     let mut hovered: Option<(usize, usize)> = None;
     let n_in = CORE_INPUTS + dna.eyes.len();
+    let n_out = brain.output.len();
 
     for (node, mut style, mut bg, mut vis) in nodes.iter_mut() {
         let (layer, index) = (node.layer as usize, node.index as usize);
-        // 입력 열에서 이 개체의 입력 수를 넘는 노드(없는 눈)는 숨긴다 → 눈 개수만큼만 보인다
-        if layer == 0 && index >= n_in {
+        // 이 개체의 실제 입력/출력 수를 넘는 노드(없는 눈·섬모)는 숨긴다
+        if (layer == 0 && index >= n_in) || (layer == 2 && index >= n_out) {
             *vis = Visibility::Hidden;
             continue;
         }
-        let center = neural_node_px(layer, index, n_in, w, h);
+        let center = neural_node_px(layer, index, n_in, n_out, rect);
         let a = activation_of(brain, layer, index);
         let d = 10.0 + 12.0 * a.abs().min(1.0);
         style.left = Val::Px(center.x - d * 0.5);
@@ -659,7 +781,7 @@ fn update_neural_ui(
     if let Ok((mut tnode, mut ttext, mut tvis)) = tooltip.single_mut() {
         match (hovered, cursor) {
             (Some((layer, index)), Some(c)) => {
-                ttext.0 = format!("{}  ({:+.2})", node_label(layer, index), activation_of(brain, layer, index));
+                ttext.0 = format!("{}  ({:+.2})", node_label(layer, index, n_out), activation_of(brain, layer, index));
                 tnode.left = Val::Px(c.x + 14.0);
                 tnode.top = Val::Px(c.y + 14.0);
                 *tvis = Visibility::Visible;
@@ -814,6 +936,35 @@ fn time_controls(keys: Res<ButtonInput<KeyCode>>, mut vtime: ResMut<Time<Virtual
     }
 }
 
+fn scroll_right_panel(
+    window: Single<&Window>,
+    mut mouse_wheel: MessageReader<MouseWheel>,
+    mut panel: Query<(&mut ScrollPosition, &ComputedNode, &UiGlobalTransform), With<RightPanelScroll>>,
+) {
+    let Ok((mut scroll, node, transform)) = panel.single_mut() else {
+        for _ in mouse_wheel.read() {}
+        return;
+    };
+    let Some(cursor) = window.cursor_position() else {
+        for _ in mouse_wheel.read() {}
+        return;
+    };
+    let rect = ui_node_rect(node, transform);
+    if !cursor_in_rect(cursor, rect) {
+        for _ in mouse_wheel.read() {}
+        return;
+    }
+
+    let range = (node.content_size.y - node.size.y).max(0.0) * node.inverse_scale_factor;
+    for event in mouse_wheel.read() {
+        let dy = match event.unit {
+            MouseScrollUnit::Line => event.y * SCROLL_LINE_PX,
+            MouseScrollUnit::Pixel => event.y,
+        };
+        scroll.y = (scroll.y - dy).clamp(0.0, range);
+    }
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
@@ -828,6 +979,7 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     time_controls,
+                    scroll_right_panel,
                     pick_cell,
                     update_stats_text,
                     update_info_text,

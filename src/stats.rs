@@ -80,7 +80,7 @@ fn collect_stats(
         }
         for (sum, value) in sums.iter_mut().zip([
             dna.size, dna.speed, dna.photosynthesis, dna.teeth,
-            dna.sucker, dna.eye_count() as f32, dna.smell, dna.touch, dna.cilia,
+            dna.sucker, dna.eye_count() as f32, dna.smell, dna.touch, dna.cilia_power(),
         ]) {
             *sum += value as f64;
         }

@@ -1,19 +1,18 @@
 //! 가변 토폴로지 재귀 신경망 (Elman RNN).
-//! 입력 = 고정 코어(CORE_INPUTS) + **가변 개수의 눈**(개체마다 다름) + 직전 은닉(맥락 8).
-//! 눈이 돌연변이로 추가/삭제되면 W1 입력 컬럼을 삽입/삭제하는 "가중치 행렬 수술"을 한다.
+//! 입력 = 코어 9 + **가변 눈 n**(개체마다 다름) + 직전 은닉 8(맥락).
+//! 출력 = **가변 섬모 m**(섬모마다 활성 1개) + 고정 2(공격·번식).
+//! 눈/섬모가 돌연변이로 추가·삭제되면 W1 입력 컬럼 / W2 출력 블록을 삽입·삭제한다.
 //!
 //! 코어 입력 9: [에너지, 성장, 깊이, 빛, 온도, 이동속도, 후각:먹이, 후각:천적, 촉각]
-//! 눈 입력 n개: 각 눈의 전방 원뿔 안 먹이(+)−천적(−)
-//! 출력 5: [유영 x, y, z, 공격 의지, 번식 의지]
+//! 출력: [섬모0..섬모{m-1}, 공격, 번식]  — 섬모 활성으로 힘·토크가 창발한다.
 
-use bevy::prelude::*;
+use bevy::prelude::Component;
 use rand::Rng;
 
 pub const N_HIDDEN: usize = 8;
-pub const N_OUTPUTS: usize = 5;
-/// 고정 코어 입력 수 (에너지/성장/깊이/빛/온도/속도/후각2/촉각)
 pub const CORE_INPUTS: usize = 9;
-/// 코어 입력 인덱스
+/// 섬모와 무관한 고정 출력 수 (공격·번식)
+pub const FIXED_OUTPUTS: usize = 2;
 pub const IN_ENERGY: usize = 0;
 pub const IN_GROWTH: usize = 1;
 pub const IN_DEPTH: usize = 2;
@@ -23,49 +22,54 @@ pub const IN_SPEED: usize = 5;
 pub const IN_SMELL_PREY: usize = 6;
 pub const IN_SMELL_THREAT: usize = 7;
 pub const IN_TOUCH: usize = 8;
-/// 한 개체가 가질 수 있는 최대 눈 수 (게놈·UI 상한)
 pub const MAX_EYES: usize = 8;
 
 pub fn input_count(n_eyes: usize) -> usize {
     CORE_INPUTS + n_eyes
 }
-/// W1 한 행의 폭 = 코어 + 눈 + 맥락(은닉 되먹임)
+/// W1 한 행의 폭 = 코어 + 눈 + 맥락
 pub fn w1_stride(n_eyes: usize) -> usize {
     CORE_INPUTS + n_eyes + N_HIDDEN
+}
+/// 섬모마다 출력 2개(전방추진/횡추진) + 고정 2(공격·번식)
+pub const MODES_PER_CILIUM: usize = 2;
+pub fn output_count(n_cilia: usize) -> usize {
+    n_cilia * MODES_PER_CILIUM + FIXED_OUTPUTS
 }
 
 fn rand_weights(n: usize, rng: &mut impl Rng) -> Vec<f32> {
     (0..n).map(|_| rng.random_range(-1.0..1.0)).collect()
 }
 
-/// DNA에 저장되는 신경망 가중치(눈 수에 따라 W1 폭이 달라진다)
+/// DNA에 저장되는 신경망 가중치. W1 폭은 눈 수, W2/b2 크기는 섬모 수에 따라 변한다.
 #[derive(Clone)]
 pub struct BrainGenome {
     pub w1: Vec<f32>, // w1_stride(n_eyes) * N_HIDDEN
     pub b1: Vec<f32>, // N_HIDDEN
-    pub w2: Vec<f32>, // N_HIDDEN * N_OUTPUTS
-    pub b2: Vec<f32>, // N_OUTPUTS
+    pub w2: Vec<f32>, // N_HIDDEN * output_count(n_cilia)
+    pub b2: Vec<f32>, // output_count(n_cilia)
 }
 
 impl BrainGenome {
-    pub fn random(n_eyes: usize, rng: &mut impl Rng) -> Self {
+    pub fn random(n_eyes: usize, n_cilia: usize, rng: &mut impl Rng) -> Self {
+        let n_out = output_count(n_cilia);
         Self {
             w1: rand_weights(w1_stride(n_eyes) * N_HIDDEN, rng),
             b1: rand_weights(N_HIDDEN, rng),
-            w2: rand_weights(N_HIDDEN * N_OUTPUTS, rng),
-            b2: rand_weights(N_OUTPUTS, rng),
+            w2: rand_weights(N_HIDDEN * n_out, rng),
+            b2: rand_weights(n_out, rng),
         }
     }
 
-    /// 신경 조직 비용의 근거가 되는 W1 가중치 수 (눈이 많을수록 큼)
-    pub fn w1_weight_count(&self) -> usize {
-        self.w1.len()
+    /// 신경 조직 비용 근거 (W1 + W2 가중치 수)
+    pub fn weight_count(&self) -> usize {
+        self.w1.len() + self.w2.len()
     }
 
-    /// 눈 추가: 눈 블록 끝(맥락 블록 직전)에 새 입력 컬럼을 끼워 넣는다
+    // ---- 눈(입력) 수술: W1 컬럼 ----
     pub fn add_eye(&mut self, old_n_eyes: usize, rng: &mut impl Rng) {
         let old_stride = w1_stride(old_n_eyes);
-        let insert_col = CORE_INPUTS + old_n_eyes; // 맥락 블록 시작 위치
+        let insert_col = CORE_INPUTS + old_n_eyes;
         let mut new_w1 = Vec::with_capacity((old_stride + 1) * N_HIDDEN);
         for h in 0..N_HIDDEN {
             let row = &self.w1[h * old_stride..(h + 1) * old_stride];
@@ -75,8 +79,6 @@ impl BrainGenome {
         }
         self.w1 = new_w1;
     }
-
-    /// 눈 삭제: k번째 눈의 입력 컬럼을 제거한다
     pub fn remove_eye(&mut self, old_n_eyes: usize, k: usize) {
         let old_stride = w1_stride(old_n_eyes);
         let remove_col = CORE_INPUTS + k;
@@ -87,6 +89,26 @@ impl BrainGenome {
             new_w1.extend_from_slice(&row[remove_col + 1..]);
         }
         self.w1 = new_w1;
+    }
+
+    // ---- 섬모(출력) 수술: 섬모마다 2개 출력(전방/횡) → W2 블록 2개 + b2 2개 ----
+    pub fn add_cilium_output(&mut self, old_n_cilia: usize, rng: &mut impl Rng) {
+        let out0 = old_n_cilia * MODES_PER_CILIUM; // 섬모 출력 블록 끝(고정 출력 앞)
+        let block: Vec<f32> = (0..MODES_PER_CILIUM * N_HIDDEN)
+            .map(|_| rng.random_range(-1.0..1.0))
+            .collect();
+        self.w2.splice(out0 * N_HIDDEN..out0 * N_HIDDEN, block);
+        for d in 0..MODES_PER_CILIUM {
+            self.b2.insert(out0 + d, rng.random_range(-1.0..1.0));
+        }
+    }
+    pub fn remove_cilium_output(&mut self, k: usize) {
+        let out0 = k * MODES_PER_CILIUM;
+        let at = out0 * N_HIDDEN;
+        self.w2.drain(at..at + MODES_PER_CILIUM * N_HIDDEN);
+        for _ in 0..MODES_PER_CILIUM {
+            self.b2.remove(out0);
+        }
     }
 
     pub fn mutate(&mut self, chance: f32, sigma: f32, rng: &mut impl Rng) {
@@ -107,31 +129,35 @@ impl BrainGenome {
 /// 셀의 두뇌 상태(활성값 + 재귀 맥락). 가중치는 DNA의 BrainGenome 에 있다.
 #[derive(Component)]
 pub struct Brain {
-    pub input: Vec<f32>, // 마지막 입력 (시각화용), len = CORE_INPUTS + n_eyes
+    pub input: Vec<f32>,  // len = CORE_INPUTS + n_eyes
     pub hidden: [f32; N_HIDDEN],
-    pub output: [f32; N_OUTPUTS],
+    pub output: Vec<f32>, // len = n_cilia + FIXED_OUTPUTS
     context: [f32; N_HIDDEN],
 }
 
 impl Brain {
-    pub fn new(n_eyes: usize) -> Self {
+    pub fn new(n_eyes: usize, n_cilia: usize) -> Self {
         Self {
             input: vec![0.0; input_count(n_eyes)],
             hidden: [0.0; N_HIDDEN],
-            output: [0.0; N_OUTPUTS],
+            output: vec![0.0; output_count(n_cilia)],
             context: [0.0; N_HIDDEN],
         }
     }
 
+    /// 공격 의지 = 끝에서 두 번째 출력
     pub fn wants_attack(&self) -> bool {
-        self.output[3] > 0.0
+        let n = self.output.len();
+        n >= 2 && self.output[n - 2] > 0.0
     }
+    /// 번식 의지 = 마지막 출력
     pub fn wants_reproduce(&self) -> bool {
-        self.output[4] > 0.0
+        let n = self.output.len();
+        n >= 1 && self.output[n - 1] > 0.0
     }
 
-    /// 입력 → 추진 벡터. 활성값과 맥락을 기록한다. inputs.len() == CORE_INPUTS + n_eyes.
-    pub fn think(&mut self, genome: &BrainGenome, inputs: Vec<f32>) -> Vec3 {
+    /// 입력 → 사고. 활성값·맥락·출력을 기록한다(반환값 없음; 추진은 physics가 섬모 출력으로 계산).
+    pub fn think(&mut self, genome: &BrainGenome, inputs: Vec<f32>) {
         let stride = inputs.len() + N_HIDDEN;
         let mut hidden = [0.0f32; N_HIDDEN];
         for (h, hv) in hidden.iter_mut().enumerate() {
@@ -145,20 +171,17 @@ impl Brain {
             }
             *hv = sum.tanh();
         }
-        let mut out = [0.0f32; N_OUTPUTS];
-        for (o, ov) in out.iter_mut().enumerate() {
+        let n_out = genome.b2.len();
+        self.output.resize(n_out, 0.0);
+        for o in 0..n_out {
             let mut sum = genome.b2[o];
             for (h, &hv) in hidden.iter().enumerate() {
                 sum += genome.w2[o * N_HIDDEN + h] * hv;
             }
-            *ov = sum.tanh();
+            self.output[o] = sum.tanh();
         }
         self.context = hidden;
         self.hidden = hidden;
-        self.output = out;
         self.input = inputs;
-
-        let v = Vec3::new(out[0], out[1], out[2]);
-        if v.length_squared() > 1.0 { v.normalize() } else { v }
     }
 }

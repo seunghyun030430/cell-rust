@@ -25,8 +25,8 @@ pub struct Cell {
     pub generation: u32,
     /// 생존 여부 (포식당하면 false → 사망 시스템이 제거, 사체는 안 남김)
     pub alive: bool,
-    /// 신경망이 결정한 유영 추진 벡터
-    pub thrust: Vec3,
+    /// 이번 프레임 섬모 총 출력 (physics가 계산, metabolism이 에너지 비용으로 사용)
+    pub exertion: f32,
     /// 신경망의 공격 의지 — 능력이 돼도 이게 켜져야 실제로 문다(정착성은 항상 매복)
     pub attack_intent: bool,
     /// 신경망의 번식 의지 — 조건이 돼도 이게 켜져야 번식한다(정착성은 항상 허용)
@@ -43,7 +43,7 @@ impl Cell {
             age: 0.0,
             generation,
             alive: true,
-            thrust: Vec3::ZERO,
+            exertion: 0.0,
             attack_intent: true,
             reproduce_intent: true,
         }
@@ -127,8 +127,10 @@ pub fn spawn_cell(
     let cell = Cell::new(&dna, generation, energy_ratio);
     let radius = cell.radius(&dna);
     let material = body_material(cache, materials, dna.color());
-    let brain = Brain::new(dna.eyes.len());
-    let (teeth, cilia) = (dna.teeth, dna.cilia);
+    let brain = Brain::new(dna.eyes.len(), dna.cilia.len());
+    let teeth = dna.teeth;
+    let cilia_spec: Vec<(Vec3, Vec3, Vec3, f32)> =
+        dna.cilia.iter().map(|c| (c.pos, c.fwd, c.trans, c.power)).collect();
 
     let id = commands
         .spawn((
@@ -136,6 +138,7 @@ pub fn spawn_cell(
             dna,
             brain,
             crate::physics::Velocity::default(),
+            crate::physics::AngularVelocity::default(),
             Mesh3d(assets.sphere.clone()),
             MeshMaterial3d(material),
             Transform::from_translation(position).with_scale(Vec3::splat(radius)),
@@ -144,7 +147,7 @@ pub fn spawn_cell(
 
     // 부속기관(이빨/섬모)을 자식 메시로 붙인다. 부모 스케일(=반지름)을 따라 자동으로 커진다.
     commands.entity(id).with_children(|p| {
-        spawn_appendages(p, assets, teeth, cilia);
+        spawn_appendages(p, assets, teeth, &cilia_spec);
     });
     id
 }
@@ -156,8 +159,14 @@ pub struct Cilium {
     phase: f32,
 }
 
-/// 이빨(앞쪽 원뿔)과 섬모(몸통 둘레 가는 막대)를 형질 크기에 맞춰 붙인다
-fn spawn_appendages(p: &mut ChildSpawnerCommands, assets: &CellAssets, teeth: f32, cilia: f32) {
+/// 이빨(앞쪽 원뿔)과 섬모(부착 방향마다 가는 막대)를 형질에 맞춰 붙인다.
+/// cilia = [(부착 방향, 파워)] — 파워가 셀수록 길고 굵게 그린다.
+fn spawn_appendages(
+    p: &mut ChildSpawnerCommands,
+    assets: &CellAssets,
+    teeth: f32,
+    cilia: &[(Vec3, Vec3, Vec3, f32)], // (부착위치 pos, 전방 fwd, 횡 trans, 파워)
+) {
     // 이빨: 앞쪽(+Z)에 원뿔 다발. 형질이 강할수록 많고 길다.
     if teeth > 0.2 {
         let n = (1.0 + 5.0 * teeth) as usize;
@@ -180,26 +189,36 @@ fn spawn_appendages(p: &mut ChildSpawnerCommands, assets: &CellAssets, teeth: f3
         }
     }
 
-    // 섬모: 몸통 둘레(적도)에 가는 막대가 뒤로 살짝 누운 채 둘러난다.
-    if cilia > 0.15 {
-        let m = (3.0 + 8.0 * cilia) as usize;
-        let len = 0.4 + 0.4 * cilia;
-        for j in 0..m {
-            let angle = j as f32 / m as f32 * std::f32::consts::TAU;
-            let radial = Vec3::new(angle.cos(), 0.0, angle.sin());
-            let dir = (radial - Vec3::Z * 0.25).normalize();
-            let base_rot = Quat::from_rotation_arc(Vec3::Y, dir);
-            p.spawn((
-                Mesh3d(assets.cylinder.clone()),
-                MeshMaterial3d(assets.cilia_mat.clone()),
-                Transform {
-                    translation: radial * 1.0,
-                    rotation: base_rot,
-                    scale: Vec3::new(0.05, len, 0.05),
-                },
-                Cilium { base_rot, phase: j as f32 * 0.7 },
-            ));
-        }
+    // 섬모: 부착 위치(pos)마다 전방추진(fwd, 긴 막대)과 횡추진(trans, 짧은 막대) 두 가닥.
+    for (j, &(pos, fwd, trans, power)) in cilia.iter().enumerate() {
+        let pos = pos.normalize_or(Vec3::Z);
+        let thick = 0.04 + 0.08 * power;
+        // 전방추진 가닥 (길다)
+        let fwd = fwd.normalize_or(Vec3::Z);
+        let fwd_rot = Quat::from_rotation_arc(Vec3::Y, fwd);
+        p.spawn((
+            Mesh3d(assets.cylinder.clone()),
+            MeshMaterial3d(assets.cilia_mat.clone()),
+            Transform {
+                translation: pos,
+                rotation: fwd_rot,
+                scale: Vec3::new(thick, 0.3 + 0.7 * power, thick),
+            },
+            Cilium { base_rot: fwd_rot, phase: j as f32 * 0.7 },
+        ));
+        // 횡추진 가닥 (짧다)
+        let trans = trans.normalize_or(Vec3::X);
+        let trans_rot = Quat::from_rotation_arc(Vec3::Y, trans);
+        p.spawn((
+            Mesh3d(assets.cylinder.clone()),
+            MeshMaterial3d(assets.cilia_mat.clone()),
+            Transform {
+                translation: pos,
+                rotation: trans_rot,
+                scale: Vec3::new(thick * 0.8, 0.18 + 0.4 * power, thick * 0.8),
+            },
+            Cilium { base_rot: trans_rot, phase: j as f32 * 0.7 + 1.6 },
+        ));
     }
 }
 
@@ -275,7 +294,8 @@ fn metabolism(time: Res<Time>, mut cells: Query<(&Transform, &Dna, &mut Cell)>) 
         // 지출: 형질 유지비 × 온도 대사율 + 온도 스트레스 + 유영 비용
         let temp_metabolism = 0.4 + 0.8 * temp; // 따뜻할수록 대사 빠름
         let temp_stress = (temp - dna.preferred_temp).abs() * 0.8;
-        let swim_cost = cell.thrust.length() * dna.cilia * (0.3 + dna.size) * 0.5;
+        // 유영 비용은 섬모 총 출력에 비례 (출력이 셀수록 에너지 소모↑)
+        let swim_cost = cell.exertion * (0.3 + dna.size) * 0.6;
         let grow_cost = if cell.growth < 1.0 { 0.25 } else { 0.0 };
         let expense = dna.maintenance() * temp_metabolism + temp_stress + swim_cost + grow_cost;
 
@@ -299,11 +319,11 @@ fn animate_cilia(
 ) {
     let t = time.elapsed_secs();
     for (parent, cilium, mut transform) in cilia.iter_mut() {
-        let thrust = cells.get(parent.parent()).map(|c| c.thrust.length()).unwrap_or(0.0);
-        if thrust < 0.05 {
+        let effort = cells.get(parent.parent()).map(|c| c.exertion).unwrap_or(0.0);
+        if effort < 0.05 {
             continue; // 멈춰 있으면 섬모도 멈춤
         }
-        let amp = 0.25 + 0.5 * thrust.min(1.0);
+        let amp = 0.25 + 0.4 * effort.min(1.0);
         let beat = (t * 9.0 + cilium.phase).sin() * amp;
         transform.rotation = cilium.base_rot * Quat::from_rotation_x(beat);
     }

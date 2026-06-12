@@ -15,6 +15,10 @@ pub const DEPTH: f32 = 200.0;
 pub const GRAVITY: f32 = 9.8;
 /// 물 항력 계수 (속도 감쇠 /초)
 pub const DRAG: f32 = 2.0;
+/// 회전 항력 (각속도 감쇠 /초)
+pub const ANG_DRAG: f32 = 3.0;
+/// 각속도 상한 (rad/s) — 폭주 방지
+pub const MAX_ANGVEL: f32 = 6.0;
 /// 물리 안정성을 위한 프레임당 최대 시간 간격
 pub const MAX_DT: f32 = 0.1;
 
@@ -85,9 +89,17 @@ pub const MUTATION_SIGMA: f32 = 0.08;
 /// 뇌 가중치 돌연변이 폭
 pub const BRAIN_MUTATION_SIGMA: f32 = 0.2;
 
-// ---------- 운동 ----------
-/// 섬모 유전자가 이 값 미만이면 정착성(식물형): 이동 불가, 신경망 비활성
-pub const SESSILE_THRESHOLD: f32 = 0.12;
+// ---------- 운동(섬모) — 임의 위치·각도·파워, 돌연변이로 추가/삭제 ----------
+/// 섬모 총 파워가 이 값 미만이면 정착성(식물형): 이동 불가, 신경망 비활성
+pub const SESSILE_THRESHOLD: f32 = 0.15;
+/// 한 개체가 가질 수 있는 최대 섬모 수
+pub const MAX_CILIA: usize = 10;
+/// 초기 개체 섬모 수 상한 (0~이 값)
+pub const INITIAL_MAX_CILIA: usize = 4;
+pub const CILIA_ADD_CHANCE: f32 = 0.07;
+pub const CILIA_REMOVE_CHANCE: f32 = 0.06;
+/// 섬모 부착 방향 돌연변이 폭
+pub const CILIA_DIR_SIGMA: f32 = 0.3;
 
 // ---------- 시각(눈) — 임의 각도·개수, 돌연변이로 추가/삭제 ----------
 /// 눈의 시야각(반각)의 코사인. cos(53°)≈0.6 → 전방 ~106° 원뿔만 본다

@@ -15,6 +15,17 @@ pub struct Eye {
     pub acuity: f32,
 }
 
+/// 섬모 하나: 몸-국소 **부착 위치 pos**(표면 어디에 붙는지)와 **두 추진 모드** —
+/// `fwd`(전방추진)·`trans`(횡추진). 각 모드는 뇌 출력 1개로 따로 구동된다.
+/// 힘 = power×(전방활성×fwd + 횡활성×trans), 토크 = pos × 힘.
+#[derive(Clone)]
+pub struct Cilium {
+    pub pos: Vec3,
+    pub fwd: Vec3,
+    pub trans: Vec3,
+    pub power: f32,
+}
+
 fn random_unit(rng: &mut impl Rng) -> Vec3 {
     let v = Vec3::new(
         rng.random_range(-1.0..1.0),
@@ -29,10 +40,8 @@ fn random_unit(rng: &mut impl Rng) -> Vec3 {
 pub struct Dna {
     /// 성체 크기 (에너지 용량↑, 기동성↓)
     pub size: f32,
-    /// 유영 근력 (추진력↑, 유지비↑)
+    /// 유영 근력 — 모든 섬모 힘에 곱해지는 전역 효율
     pub speed: f32,
-    /// 섬모 — 추진 기관. 0이면 정착성(식물처럼 못 움직이고 신경망도 작동 안 함)
-    pub cilia: f32,
     /// 체밀도 (0=물보다 가벼워 떠오름, 1=무거워 가라앉음)
     pub density: f32,
     /// 광합성 능력 — 생산자 형질 (빛이 있어야 작동)
@@ -49,6 +58,8 @@ pub struct Dna {
     pub preferred_temp: f32,
     /// 눈 목록 — 개수·방향이 자유롭게 진화한다. len() = 시각 입력 뉴런 수.
     pub eyes: Vec<Eye>,
+    /// 섬모 목록 — 부착 방향·파워가 진화한다. 추진은 이들의 합력.
+    pub cilia: Vec<Cilium>,
     /// 신경망 가중치 (눈 수에 맞춰 W1 폭이 결정됨)
     pub brain: BrainGenome,
 }
@@ -60,11 +71,20 @@ impl Dna {
         let eyes = (0..n_eyes)
             .map(|_| Eye { dir: random_unit(rng), acuity: rng.random() })
             .collect();
+        let n_cilia = rng.random_range(0..=INITIAL_MAX_CILIA);
+        let cilia: Vec<Cilium> = (0..n_cilia)
+            .map(|_| Cilium {
+                pos: random_unit(rng),
+                fwd: random_unit(rng),
+                trans: random_unit(rng),
+                power: rng.random(),
+            })
+            .collect();
         Self {
             size: rng.random(),
             speed: rng.random(),
-            cilia: rng.random(),
             density: rng.random(),
+            cilia,
             photosynthesis: rng.random(),
             teeth: rng.random(),
             sucker: rng.random(),
@@ -72,7 +92,7 @@ impl Dna {
             touch: rng.random(),
             preferred_temp: rng.random(),
             eyes,
-            brain: BrainGenome::random(n_eyes, rng),
+            brain: BrainGenome::random(n_eyes, n_cilia, rng),
         }
     }
 
@@ -89,7 +109,6 @@ impl Dna {
         for gene in [
             &mut child.size,
             &mut child.speed,
-            &mut child.cilia,
             &mut child.density,
             &mut child.photosynthesis,
             &mut child.teeth,
@@ -110,6 +129,21 @@ impl Dna {
                 eye.acuity = (eye.acuity + rng.random_range(-MUTATION_SIGMA..MUTATION_SIGMA)).clamp(0.05, 1.0);
             }
         }
+        // 섬모 부착위치·두 추진방향·파워 변이
+        for c in child.cilia.iter_mut() {
+            if rng.random::<f32>() < MUTATION_CHANCE {
+                c.pos = (c.pos + random_unit(rng) * CILIA_DIR_SIGMA).normalize_or(Vec3::Z);
+            }
+            if rng.random::<f32>() < MUTATION_CHANCE {
+                c.fwd = (c.fwd + random_unit(rng) * CILIA_DIR_SIGMA).normalize_or(Vec3::Z);
+            }
+            if rng.random::<f32>() < MUTATION_CHANCE {
+                c.trans = (c.trans + random_unit(rng) * CILIA_DIR_SIGMA).normalize_or(Vec3::X);
+            }
+            if rng.random::<f32>() < MUTATION_CHANCE {
+                c.power = (c.power + rng.random_range(-MUTATION_SIGMA..MUTATION_SIGMA)).clamp(0.05, 1.0);
+            }
+        }
 
         // 눈 추가/삭제 + 신경망 W1 컬럼 수술
         if child.eyes.len() < MAX_EYES && rng.random::<f32>() < EYE_ADD_CHANCE {
@@ -121,6 +155,21 @@ impl Dna {
             let k = rng.random_range(0..old);
             child.brain.remove_eye(old, k);
             child.eyes.remove(k);
+        }
+        // 섬모 추가/삭제 + 신경망 W2 출력 블록 수술 (섬모마다 뇌 출력 1개)
+        if child.cilia.len() < MAX_CILIA && rng.random::<f32>() < CILIA_ADD_CHANCE {
+            let old = child.cilia.len();
+            child.brain.add_cilium_output(old, rng);
+            child.cilia.push(Cilium {
+                pos: random_unit(rng),
+                fwd: random_unit(rng),
+                trans: random_unit(rng),
+                power: rng.random(),
+            });
+        } else if !child.cilia.is_empty() && rng.random::<f32>() < CILIA_REMOVE_CHANCE {
+            let k = rng.random_range(0..child.cilia.len());
+            child.brain.remove_cilium_output(k);
+            child.cilia.remove(k);
         }
 
         // 신경망 가중치 변이
@@ -135,6 +184,15 @@ impl Dna {
     /// 발현된 눈들의 시력 합 (유지비·통계용)
     pub fn vision_acuity(&self) -> f32 {
         self.eyes.iter().map(|e| e.acuity).sum()
+    }
+
+    pub fn cilia_count(&self) -> usize {
+        self.cilia.len()
+    }
+
+    /// 모든 섬모의 파워 합 (유지비·정착성 판정·통계용)
+    pub fn cilia_power(&self) -> f32 {
+        self.cilia.iter().map(|c| c.power).sum()
     }
 
     /// 성체 반지름 (월드 단위)
@@ -161,14 +219,14 @@ impl Dna {
             + 0.2 * self.smell
             + 0.1 * self.touch
             + 0.3 * self.speed
-            + 0.3 * self.cilia
+            + 0.3 * self.cilia_power() // 섬모 조직
             + 0.08 * self.photosynthesis
-            + NEURAL_COST_PER_WEIGHT * self.brain.w1_weight_count() as f32 // 신경 조직
+            + NEURAL_COST_PER_WEIGHT * self.brain.weight_count() as f32 // 신경 조직(W1+W2)
     }
 
-    /// 섬모가 거의 없으면 정착성(식물형)
+    /// 섬모 파워가 거의 없으면 정착성(식물형)
     pub fn is_sessile(&self) -> bool {
-        self.cilia < SESSILE_THRESHOLD
+        self.cilia_power() < SESSILE_THRESHOLD
     }
 
     /// 형질을 색으로 표현: R=이빨, G=광합성, B=빨판
