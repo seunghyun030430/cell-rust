@@ -174,7 +174,7 @@ pub(super) fn draw_neural_net(
             gizmos.line_2d(
                 to_world(neural_node_px(0, i, n_in, n_out, rect)),
                 hp,
-                conn_color(w1[hh * stride + i] * brain.input[i]),
+                conn_color(w1[hh * stride + i], brain.input[i]),
             );
         }
     }
@@ -185,7 +185,7 @@ pub(super) fn draw_neural_net(
             gizmos.line_2d(
                 to_world(neural_node_px(1, hh, n_in, n_out, rect)),
                 op,
-                conn_color(w2[o * N_HIDDEN + hh] * brain.hidden[hh]),
+                conn_color(w2[o * N_HIDDEN + hh], brain.hidden[hh]),
             );
         }
     }
@@ -408,13 +408,30 @@ fn act_color(a: f32) -> Color {
     }
 }
 
-/// (가중치 × 입력) → 연결선 색 (양수=주황, 음수=파랑, 셀수록 진함)
-fn conn_color(flow: f32) -> Color {
-    let m = flow.abs().clamp(0.0, 1.0);
-    let a = 0.04 + 0.6 * m;
-    if flow >= 0.0 {
-        Color::srgba(1.0, 0.55, 0.1, a)
-    } else {
-        Color::srgba(0.25, 0.55, 1.0, a)
-    }
+/// 가중치 강도 → 색상(빨강→노랑→초록), 현재 활동량 → 밝기/투명도.
+fn conn_color(weight: f32, pre_activation: f32) -> Color {
+    const FULL_STRENGTH_WEIGHT: f32 = 4.0;
+    let strength = (weight.abs() / FULL_STRENGTH_WEIGHT).clamp(0.0, 1.0);
+    let activity = ((weight * pre_activation).abs() / FULL_STRENGTH_WEIGHT).clamp(0.0, 1.0);
+    let [r, g, b] = strength_spectrum(strength);
+    let brightness = 0.18 + 0.82 * activity;
+    let alpha = 0.10 + 0.80 * activity;
+    Color::srgba(r * brightness, g * brightness, b * brightness, alpha)
+}
+
+fn strength_spectrum(t: f32) -> [f32; 3] {
+    const STOPS: [[f32; 3]; 3] = [
+        [1.0, 0.05, 0.05], // weak: red
+        [1.0, 0.7, 0.05],
+        [0.15, 0.95, 0.15], // strong: green
+    ];
+    let scaled = t.clamp(0.0, 1.0) * (STOPS.len() - 1) as f32;
+    let i = scaled.floor() as usize;
+    let j = (i + 1).min(STOPS.len() - 1);
+    let f = scaled - i as f32;
+    [
+        STOPS[i][0] + (STOPS[j][0] - STOPS[i][0]) * f,
+        STOPS[i][1] + (STOPS[j][1] - STOPS[i][1]) * f,
+        STOPS[i][2] + (STOPS[j][2] - STOPS[i][2]) * f,
+    ]
 }
