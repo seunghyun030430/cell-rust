@@ -36,6 +36,8 @@ pub struct SimStats {
     pub avg_smell: f32,
     pub avg_touch: f32,
     pub avg_cilia: f32,
+    /// 평균 생애 학습률 — 세대에 걸쳐 오르면 "학습 능력"이 선택되는 것
+    pub avg_learn_rate: f32,
     pub fps: f32,
 }
 
@@ -57,7 +59,7 @@ fn collect_stats(
     let (mut gen_sum, mut energy_sum) = (0f64, 0f64);
     let mut roles = [0usize; 4];
     let (mut sessile, mut motile) = (0usize, 0usize);
-    let mut sums = [0f64; 9]; // size, speed, photo, teeth, sucker, vision, smell, touch, cilia
+    let mut sums = [0f64; 10]; // size, speed, photo, teeth, sucker, vision, smell, touch, cilia, learn
 
     for (dna, cell) in cells.iter() {
         if !cell.alive {
@@ -81,6 +83,7 @@ fn collect_stats(
         for (sum, value) in sums.iter_mut().zip([
             dna.size, dna.speed, dna.photosynthesis, dna.teeth,
             dna.sucker, dna.eye_count() as f32, dna.smell, dna.touch, dna.cilia_power(),
+            dna.learn_rate,
         ]) {
             *sum += value as f64;
         }
@@ -96,6 +99,7 @@ fn collect_stats(
     [
         stats.avg_size, stats.avg_speed, stats.avg_photosynthesis, stats.avg_teeth,
         stats.avg_sucker, stats.avg_eyes, stats.avg_smell, stats.avg_touch, stats.avg_cilia,
+        stats.avg_learn_rate,
     ] = sums.map(|s| (s / div) as f32);
 }
 

@@ -47,12 +47,12 @@ pub const NEURAL_COST_PER_WEIGHT: f32 = 0.0015;
 pub const SPEED_REF: f32 = 18.0;
 
 // ---------- 생애 학습 (보상조절 헤비안, 출력층) ----------
-/// 실제 학습률 = dna.learn_rate(0~1) × 이 값
-pub const LEARN_RATE_SCALE: f32 = 0.05;
-/// 보상 = (Δ에너지 / 용량) × 이 값, [-1,1] 로 클램프 (먹으면 +, 손실 −)
-pub const REWARD_GAIN: f32 = 6.0;
-/// 가소성(학습) 대사 비용 계수 — 배우는 건 공짜가 아니다(진화가 가성비 판단)
-pub const LEARN_COST_COEF: f32 = 0.25;
+/// 실제 학습률 = dna.learn_rate(0~1) × 이 값 — 생애 내 행동을 실제로 바꿀 만큼 키움
+pub const LEARN_RATE_SCALE: f32 = 0.2;
+/// 보상 = (Δ에너지 / 용량) × 이 값, [-1,1] 로 클램프 (섭취 = 확실한 +1, 평소 ≈0)
+pub const REWARD_GAIN: f32 = 9.0;
+/// 가소성(학습) 대사 비용 계수 — 유익한 학습이 세금으로 죽지 않게 적당히(0은 아님)
+pub const LEARN_COST_COEF: f32 = 0.15;
 
 // ---------- 개체군 ----------
 pub const INITIAL_CELLS: usize = 800;

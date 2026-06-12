@@ -20,18 +20,29 @@ const SAMPLE_INTERVAL: f32 = 1.0;
 pub(super) const CHART_W: f32 = 212.0;
 pub(super) const CHART_H: f32 = 150.0;
 
-/// 그릴 시계열 채널 정의: (라벨, 색 rgb, SimStats→값).
+/// 그릴 시계열 채널 하나.
+pub(super) struct Channel {
+    pub label: &'static str,
+    pub rgb: [f32; 3],
+    /// true = 0~1 비율(독립 축), false = 개체수(개체수끼리 공유 축 → 구성비 보존)
+    pub unit: bool,
+    pub value: fn(&SimStats) -> f32,
+}
+
 /// **여기에 한 줄 추가하면 샘플링·그래프·범례가 모두 확장된다.**
-pub(super) const CHANNELS: &[(&str, [f32; 3], fn(&SimStats) -> f32)] = &[
-    ("pop", [0.92, 0.96, 1.0], |s| s.population as f32),
-    ("prod", [0.35, 0.85, 0.45], |s| s.producers as f32),
-    ("pred", [0.95, 0.40, 0.35], |s| s.predators as f32),
-    ("para", [0.80, 0.45, 0.95], |s| s.parasites as f32),
-    ("drift", [0.50, 0.70, 0.95], |s| s.drifters as f32),
+/// 개체수(unit:false)는 공유 축, 비율(unit:true)은 0~1 독립 축으로 그려진다.
+pub(super) const CHANNELS: &[Channel] = &[
+    Channel { label: "pop", rgb: [0.92, 0.96, 1.0], unit: false, value: |s| s.population as f32 },
+    Channel { label: "prod", rgb: [0.35, 0.85, 0.45], unit: false, value: |s| s.producers as f32 },
+    Channel { label: "pred", rgb: [0.95, 0.40, 0.35], unit: false, value: |s| s.predators as f32 },
+    Channel { label: "para", rgb: [0.80, 0.45, 0.95], unit: false, value: |s| s.parasites as f32 },
+    Channel { label: "drift", rgb: [0.50, 0.70, 0.95], unit: false, value: |s| s.drifters as f32 },
+    // 학습 능력의 진화: 세대가 지나며 평균 learn_rate 가 오르면 "학습형"이 선택되는 것
+    Channel { label: "learn", rgb: [1.0, 0.82, 0.30], unit: true, value: |s| s.avg_learn_rate },
 ];
 
 pub(super) fn channel_color(i: usize) -> Color {
-    let [r, g, b] = CHANNELS[i].1;
+    let [r, g, b] = CHANNELS[i].rgb;
     Color::srgb(r, g, b)
 }
 
@@ -76,7 +87,7 @@ pub(super) fn sample_history(
         if buf.len() == HISTORY_LEN {
             buf.pop_front();
         }
-        buf.push_back((def.2)(&stats));
+        buf.push_back((def.value)(&stats));
     }
 }
 
@@ -126,19 +137,21 @@ pub(super) fn draw_stat_charts(
     let (x0, x1) = (rect.min.x + pad, rect.max.x - pad);
     let (y_top, y_bot) = (rect.min.y + pad, rect.max.y - pad);
 
-    // 공유 y축 최댓값과 최장 길이
-    let mut max_v = 1.0f32;
+    // 개체수 채널끼리는 공유 축(구성비 보존), 비율 채널은 0~1 독립 축.
+    let mut count_max = 1.0f32;
     let mut max_len = 0usize;
-    for buf in &hist.series {
+    for (ch, buf) in CHANNELS.iter().zip(&hist.series) {
         max_len = max_len.max(buf.len());
-        for &v in buf {
-            max_v = max_v.max(v);
+        if !ch.unit {
+            for &v in buf {
+                count_max = count_max.max(v);
+            }
         }
     }
     if max_len < 2 {
         return; // 아직 샘플이 부족하면 프레임만
     }
-    let max_v = max_v * 1.1;
+    let count_ref = count_max * 1.1;
     // 현재 샘플 수로 가로폭을 채운다(채널은 함께 샘플링돼 길이가 같다). 가득 차면
     // 자연스레 HISTORY_LEN 만큼의 슬라이딩 시간창이 된다. 오래된 게 왼쪽, 최신이 오른쪽.
     let denom = (max_len - 1).max(1) as f32;
@@ -149,10 +162,11 @@ pub(super) fn draw_stat_charts(
             continue;
         }
         let color = channel_color(i);
+        let yref = if CHANNELS[i].unit { 1.0 } else { count_ref };
         let off = (max_len - len) as f32; // 더 늦게 추가된 채널은 오른쪽 정렬
         let pt = |j: usize, v: f32| {
             let x = x0 + (x1 - x0) * ((j as f32 + off) / denom);
-            let y = y_bot - (y_bot - y_top) * (v / max_v).clamp(0.0, 1.0);
+            let y = y_bot - (y_bot - y_top) * (v / yref).clamp(0.0, 1.0);
             to_world(Vec2::new(x, y))
         };
         let mut prev = pt(0, buf[0]);
@@ -167,7 +181,13 @@ pub(super) fn draw_stat_charts(
 /// 범례 각 줄에 채널 라벨+현재값을 채운다.
 pub(super) fn update_stats_legend(hist: Res<StatHistory>, mut lines: Query<(&LegendLine, &mut Text)>) {
     for (line, mut text) in &mut lines {
+        let ch = &CHANNELS[line.0];
         let latest = hist.series[line.0].back().copied().unwrap_or(0.0);
-        text.0 = format!("{:<5} {:.0}", CHANNELS[line.0].0, latest);
+        // 비율 채널은 소수 2자리, 개체수는 정수
+        text.0 = if ch.unit {
+            format!("{:<5} {:.2}", ch.label, latest)
+        } else {
+            format!("{:<5} {:.0}", ch.label, latest)
+        };
     }
 }
