@@ -1,0 +1,18 @@
+[package]
+name = "cell_rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bevy = "0.18.1"
+rand = "0.9"
+
+# dev 빌드에서도 의존성(bevy)은 최적화해서 실행 속도 확보
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"

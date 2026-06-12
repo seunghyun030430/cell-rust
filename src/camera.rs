@@ -1,0 +1,97 @@
+//! 궤도 카메라: 우클릭 드래그 회전, 스크롤 줌, WASD 이동, R/F 상하.
+
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::prelude::*;
+
+use crate::config::*;
+
+#[derive(Resource)]
+pub struct OrbitCamera {
+    pub focus: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+}
+
+impl Default for OrbitCamera {
+    fn default() -> Self {
+        Self {
+            focus: Vec3::new(0.0, -DEPTH * 0.4, 0.0),
+            yaw: 0.6,
+            pitch: -0.35,
+            distance: 380.0,
+        }
+    }
+}
+
+fn setup_camera(mut commands: Commands, orbit: Res<OrbitCamera>) {
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_translation(orbit.camera_position()).looking_at(orbit.focus, Vec3::Y),
+        DistanceFog {
+            color: Color::srgb(0.02, 0.10, 0.18),
+            falloff: FogFalloff::Linear { start: 140.0, end: 720.0 },
+            ..default()
+        },
+        // UI(패널/막대)는 이 3D 카메라에 그린다. 신경망 HUD용 2D 카메라와 분리하기 위함.
+        bevy::ui::IsDefaultUiCamera,
+    ));
+}
+
+impl OrbitCamera {
+    fn camera_position(&self) -> Vec3 {
+        let rot = Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0);
+        self.focus + rot * (Vec3::Z * self.distance)
+    }
+}
+
+fn control_camera(
+    real_time: Res<Time<Real>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
+    mouse_scroll: Res<AccumulatedMouseScroll>,
+    mut orbit: ResMut<OrbitCamera>,
+    mut camera: Single<&mut Transform, With<Camera3d>>,
+) {
+    let dt = real_time.delta_secs();
+
+    // 좌클릭 드래그: 회전 (제자리 클릭은 ui::pick_cell 이 선택으로 처리)
+    if buttons.pressed(MouseButton::Left) {
+        orbit.yaw -= mouse_motion.delta.x * 0.005;
+        orbit.pitch =
+            (orbit.pitch - mouse_motion.delta.y * 0.005).clamp(-1.5, 1.5);
+    }
+
+    // 스크롤: 줌 (한 번에 너무 확 당겨지지 않도록 천천히)
+    let zoom = (mouse_scroll.delta.y * 0.03).clamp(-0.2, 0.2);
+    orbit.distance = (orbit.distance * (1.0 - zoom)).clamp(10.0, 1100.0);
+
+    // WASD: 수평 이동, R/F: 상하 이동
+    let rot = Quat::from_euler(EulerRot::YXZ, orbit.yaw, 0.0, 0.0);
+    let forward = rot * -Vec3::Z;
+    let right = rot * Vec3::X;
+    let pan_speed = orbit.distance * 0.5;
+    let mut pan = Vec3::ZERO;
+    if keys.pressed(KeyCode::KeyW) { pan += forward; }
+    if keys.pressed(KeyCode::KeyS) { pan -= forward; }
+    if keys.pressed(KeyCode::KeyD) { pan += right; }
+    if keys.pressed(KeyCode::KeyA) { pan -= right; }
+    if keys.pressed(KeyCode::KeyR) { pan += Vec3::Y; }
+    if keys.pressed(KeyCode::KeyF) { pan -= Vec3::Y; }
+    orbit.focus += pan * pan_speed * dt;
+    orbit.focus.y = orbit.focus.y.clamp(-DEPTH, 20.0);
+
+    camera.translation = orbit.camera_position();
+    camera.look_at(orbit.focus, Vec3::Y);
+}
+
+pub struct CameraPlugin;
+
+impl Plugin for CameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<OrbitCamera>()
+            .add_systems(Startup, setup_camera)
+            .add_systems(Update, control_camera);
+    }
+}

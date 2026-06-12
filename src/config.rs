@@ -1,0 +1,136 @@
+//! 시뮬레이션 전역 상수와 시스템 실행 순서 정의.
+//! 밸런스 조정은 대부분 이 파일에서 가능하다.
+
+use bevy::prelude::*;
+
+// ---------- 월드 (바다) ----------
+/// 바다 가로 반폭 (x: -HALF_X ~ +HALF_X)
+pub const HALF_X: f32 = 160.0;
+/// 바다 세로 반폭 (z)
+pub const HALF_Z: f32 = 160.0;
+/// 바다 깊이 (y: -DEPTH ~ 0, 0이 수면)
+pub const DEPTH: f32 = 200.0;
+
+// ---------- 물리 ----------
+pub const GRAVITY: f32 = 9.8;
+/// 물 항력 계수 (속도 감쇠 /초)
+pub const DRAG: f32 = 2.0;
+/// 물리 안정성을 위한 프레임당 최대 시간 간격
+pub const MAX_DT: f32 = 0.1;
+
+// ---------- 환경 ----------
+/// 빛 감쇠 계수: light = exp(y * LIGHT_FALLOFF), 수면=1.0.
+/// 작을수록 빛이 깊이 침투 → 광합성 개체가 표층에만 몰리지 않고 세로로 퍼진다.
+/// (DEPTH=200 기준: 중층 ~0.30, 해저 ~0.09)
+pub const LIGHT_FALLOFF: f32 = 0.006;
+/// 수면 온도 / 해저 온도 (정규화 0~1, 1=열대)
+pub const TEMP_SURFACE: f32 = 0.95;
+pub const TEMP_BOTTOM: f32 = 0.05;
+
+// ---------- 에너지 / 대사 ----------
+/// 광합성 에너지 생산 계수
+pub const PHOTO_RATE: f32 = 6.0;
+/// 포식 시 살점 에너지 계수 (반지름² 비례)
+pub const MEAT_VALUE: f32 = 30.0;
+/// 포식 에너지 흡수 효율
+pub const EAT_EFFICIENCY: f32 = 0.7;
+/// 빨판 흡혈 속도 (에너지/초)
+pub const SUCK_RATE: f32 = 7.0;
+pub const SUCK_EFFICIENCY: f32 = 0.85;
+/// 신경 조직 유지비 (W1 가중치당/초) — 입력·눈이 많을수록 비싸다
+pub const NEURAL_COST_PER_WEIGHT: f32 = 0.0015;
+/// 속도 입력 정규화 기준 (이 속도에서 입력 1.0)
+pub const SPEED_REF: f32 = 18.0;
+
+// ---------- 개체군 ----------
+pub const INITIAL_CELLS: usize = 800;
+/// 이 수 미만이면 외부 유입 개체 스폰 (전멸 방지)
+pub const MIN_POPULATION: usize = 60;
+/// 이 수 이상이면 번식 중단 (과밀 방지).
+/// 성능 측정 결과(M3 Pro): ~900마리 60fps, ~1500 30fps, ~2400 16fps.
+/// 부드러운 기본값으로 1500을 쓰되, 더 큰 군집을 보려면 올려도 된다.
+pub const MAX_POPULATION: usize = 10000;
+
+// ---------- 무기질 / 영양분 (통일된 먹이 입자) ----------
+/// 죽은 셀이 흩뿌리는 영양분(무기질) 조각 수 — 대량
+pub const CORPSE_CHUNKS: usize = 8;
+/// 영양분 섭취 효율
+pub const NUTRIENT_EFFICIENCY: f32 = 0.6;
+/// 영양분 입자 총수 상한 (성능 보호)
+pub const MAX_NUTRIENT: usize = 4000;
+/// 외부 무기질 생성 주기(초) — 월드 랜덤 좌표에 떨어진다
+pub const MINERAL_SPAWN_INTERVAL: f32 = 0.5;
+/// 한 주기에 생성하는 무기질 개수
+pub const MINERAL_PER_SPAWN: usize = 10;
+/// 무기질 한 조각의 에너지
+pub const MINERAL_ENERGY: f32 = 14.0;
+
+// ---------- 충돌 ----------
+/// 셀끼리 겹쳤을 때 밀어내는 강도 (0~1, 프레임당 분리 비율)
+pub const SEPARATION_STIFFNESS: f32 = 0.5;
+
+// ---------- 번식 ----------
+/// 번식 가능 에너지 비율 (용량 대비)
+pub const REPRO_ENERGY_RATIO: f32 = 0.75;
+/// 번식 시 부모가 지불하는 에너지 비율
+pub const REPRO_COST_RATIO: f32 = 0.45;
+/// 자식이 받는 초기 에너지 비율 (자식 용량 대비)
+pub const CHILD_ENERGY_RATIO: f32 = 0.5;
+/// 번식 최소 나이 (초)
+pub const REPRO_MIN_AGE: f32 = 12.0;
+/// 유전자 하나당 돌연변이 확률
+pub const MUTATION_CHANCE: f32 = 0.2;
+/// 형질 유전자 돌연변이 폭
+pub const MUTATION_SIGMA: f32 = 0.08;
+/// 뇌 가중치 돌연변이 폭
+pub const BRAIN_MUTATION_SIGMA: f32 = 0.2;
+
+// ---------- 운동 ----------
+/// 섬모 유전자가 이 값 미만이면 정착성(식물형): 이동 불가, 신경망 비활성
+pub const SESSILE_THRESHOLD: f32 = 0.12;
+
+// ---------- 시각(눈) — 임의 각도·개수, 돌연변이로 추가/삭제 ----------
+/// 눈의 시야각(반각)의 코사인. cos(53°)≈0.6 → 전방 ~106° 원뿔만 본다
+pub const EYE_CONE_COS: f32 = 0.6;
+/// 번식 시 눈이 하나 새로 생길 확률
+pub const EYE_ADD_CHANCE: f32 = 0.06;
+/// 번식 시 눈 하나가 사라질 확률
+pub const EYE_REMOVE_CHANCE: f32 = 0.05;
+/// 눈 방향 돌연변이 폭 (라디안 스케일)
+pub const EYE_DIR_SIGMA: f32 = 0.3;
+/// 초기 개체가 가지는 눈 수 상한 (0~이 값)
+pub const INITIAL_MAX_EYES: usize = 3;
+
+// ---------- 감각 ----------
+/// 시각 최대 거리 (빛 1.0 기준)
+pub const VISION_RANGE: f32 = 35.0;
+/// 후각 최대 거리 (빛과 무관)
+pub const SMELL_RANGE: f32 = 25.0;
+/// 촉각 추가 거리
+pub const TOUCH_RANGE: f32 = 4.0;
+
+/// 깊이 y(음수)에서의 광량 (0~1)
+pub fn light_at(y: f32) -> f32 {
+    (y * LIGHT_FALLOFF).exp().clamp(0.0, 1.0)
+}
+
+/// 깊이 y(음수)에서의 수온 (정규화 0~1)
+pub fn temperature_at(y: f32) -> f32 {
+    let t = (-y / DEPTH).clamp(0.0, 1.0);
+    TEMP_SURFACE + (TEMP_BOTTOM - TEMP_SURFACE) * t
+}
+
+/// 매 프레임 시뮬레이션 시스템 실행 순서
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SimSet {
+    /// 감각 수집 + 신경망 사고
+    Sense,
+    /// 힘 적용 + 이동
+    Move,
+    /// 대사, 성장, 포식, 기생
+    Life,
+    /// 번식, 유입, 사망 처리
+    Population,
+    /// 통계 집계 + UI 갱신
+    Ui,
+}
