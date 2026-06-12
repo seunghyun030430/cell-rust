@@ -4,12 +4,14 @@
 
 mod actions;
 mod bars;
+mod charts;
 mod debug;
 mod hit;
 mod metrics;
 mod neural;
 mod panels;
 mod selection;
+mod theme;
 
 use bevy::prelude::*;
 
@@ -17,10 +19,11 @@ use crate::config::SimSet;
 
 use actions::{cell_actions, update_action_bar};
 use bars::update_bars;
+use charts::{StatHistory, draw_stat_charts, sample_history, update_stats_legend};
 use debug::draw_vision_debug;
 use neural::{
     NeuralHud, config_hud_gizmos, draw_neural_net, setup_hud_camera, setup_neural_ui,
-    update_neural_ui,
+    update_neural_slot_display, update_neural_ui,
 };
 use panels::{
     CellListState, cell_list_filter_keys, draw_cell_preview, scroll_right_panel, setup_ui,
@@ -28,6 +31,7 @@ use panels::{
     update_stats_text,
 };
 use selection::{highlight_selected, pick_cell};
+use theme::style_buttons;
 
 /// 현재 선택된 셀
 #[derive(Resource, Default)]
@@ -60,6 +64,7 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Selection>()
             .init_resource::<CellListState>()
+            .init_resource::<StatHistory>()
             .init_gizmo_group::<NeuralHud>()
             .add_systems(
                 Startup,
@@ -80,6 +85,7 @@ impl Plugin for UiPlugin {
                     pick_cell,
                     cell_actions,
                     update_action_bar,
+                    style_buttons,
                     update_stats_text,
                     update_cell_list_text,
                     update_info_text,
@@ -88,10 +94,17 @@ impl Plugin for UiPlugin {
                     update_cell_preview_nodes,
                     draw_cell_preview,
                     draw_vision_debug,
+                    update_neural_slot_display,
+
                     draw_neural_net,
                     update_neural_ui,
                 )
                     .in_set(SimSet::Ui),
+            )
+            // 시계열 통계(charts)는 별도 묶음으로 등록 (위 튜플 길이 한계 회피)
+            .add_systems(
+                Update,
+                (sample_history, draw_stat_charts, update_stats_legend).in_set(SimSet::Ui),
             );
     }
 }

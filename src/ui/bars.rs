@@ -7,6 +7,7 @@ use crate::stats::SimStats;
 
 use super::Selection;
 use super::metrics::{Metric, metric_color, metric_text, metric_value};
+use super::theme;
 
 /// 막대 그래프의 채움 노드. 어떤 수치를 나타내는지 Metric 으로 식별한다.
 #[derive(Component, Clone, Copy)]
@@ -31,7 +32,7 @@ pub(super) fn spawn_bar(parent: &mut ChildSpawnerCommands, label: &str, metric: 
                     font_size: 11.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.7, 0.8, 0.85)),
+                TextColor(theme::TEXT_DIM),
                 Node {
                     width: Val::Px(52.0),
                     ..default()
@@ -44,7 +45,7 @@ pub(super) fn spawn_bar(parent: &mut ChildSpawnerCommands, label: &str, metric: 
                     height: Val::Px(10.0),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12)),
+                BackgroundColor(theme::BAR_TRACK_BG),
             ))
             .with_children(|track| {
                 track.spawn((
@@ -63,7 +64,7 @@ pub(super) fn spawn_bar(parent: &mut ChildSpawnerCommands, label: &str, metric: 
                     font_size: 10.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.78, 0.86, 0.9)),
+                TextColor(theme::TEXT_PRIMARY),
                 Node {
                     width: Val::Px(56.0),
                     ..default()

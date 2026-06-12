@@ -9,6 +9,7 @@ use crate::dna::Dna;
 use super::Selection;
 use super::hit::{rects_overlap, ui_node_rect};
 use super::panels::{CellDetailView, CellListState, RightPanelScroll};
+use super::theme;
 
 /// 신경망 HUD 전용 기즈모 그룹. render_layers=1 로 두어 2D HUD 카메라에만 그려진다.
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -37,6 +38,25 @@ pub(super) const HUD_BW: f32 = 212.0;
 pub(super) const HUD_BH: f32 = 220.0;
 const HUD_PAD_X: f32 = 28.0;
 const HUD_PAD_Y: f32 = 22.0;
+
+/// 신경망 슬롯은 **유영성 셀이 선택됐고 detail 뷰일 때만** 자리를 차지한다(펼침).
+/// 그 외엔 접어서(Display::None) 빈 공간이 상태창을 비어 보이게 만들지 않게 한다.
+pub(super) fn update_neural_slot_display(
+    state: Res<CellListState>,
+    selection: Res<Selection>,
+    cells: Query<&Dna>,
+    mut slot: Query<&mut Node, With<NeuralHudSlot>>,
+) {
+    let show = state.view == CellDetailView::Detail
+        && selection
+            .0
+            .and_then(|e| cells.get(e).ok())
+            .map(|dna| !dna.is_sessile())
+            .unwrap_or(false);
+    for mut node in &mut slot {
+        node.display = if show { Display::Flex } else { Display::None };
+    }
+}
 
 fn neural_hud_rect(
     slot: &Query<(&ComputedNode, &UiGlobalTransform), With<NeuralHudSlot>>,
@@ -174,10 +194,10 @@ pub(super) fn setup_neural_ui(mut commands: Commands) {
         NeuralBackdrop,
         Node {
             position_type: PositionType::Absolute,
-            border_radius: BorderRadius::all(Val::Px(8.0)),
+            border_radius: BorderRadius::all(Val::Px(theme::PANEL_RADIUS)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+        BackgroundColor(theme::PANEL_INSET_BG),
         bevy::ui::GlobalZIndex(-10),
         Visibility::Hidden,
     ));
@@ -211,15 +231,16 @@ pub(super) fn setup_neural_ui(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             padding: UiRect::all(Val::Px(4.0)),
+            border_radius: BorderRadius::all(Val::Px(theme::TOOLTIP_RADIUS)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.05, 0.1, 0.92)),
+        BackgroundColor(theme::TOOLTIP_BG),
         Text::new(""),
         TextFont {
             font_size: 12.0,
             ..default()
         },
-        TextColor(Color::srgb(0.85, 0.95, 1.0)),
+        TextColor(theme::TEXT_PRIMARY),
         Visibility::Hidden,
     ));
 }

@@ -55,15 +55,11 @@ impl CellAction {
 pub(super) fn update_action_bar(
     state: Res<CellListState>,
     selection: Res<Selection>,
-    mut bar: Query<&mut Visibility, With<ActionBar>>,
+    mut bar: Query<&mut Node, With<ActionBar>>,
 ) {
-    let vis = if state.view == CellDetailView::Detail && selection.0.is_some() {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
-    for mut v in &mut bar {
-        *v = vis;
+    let show = state.view == CellDetailView::Detail && selection.0.is_some();
+    for mut node in &mut bar {
+        node.display = if show { Display::Flex } else { Display::None };
     }
 }
 

@@ -11,9 +11,11 @@ use crate::stats::SimStats;
 use super::Selection;
 use super::actions::{ActionBar, ActionButton, ActionTooltip, CellAction};
 use super::bars::spawn_bar;
+use super::charts::{self, CHART_H, CHART_W, StatsChartSlot};
 use super::hit::{cursor_in_rect, ui_node_rect};
 use super::metrics::Metric;
 use super::neural::{HUD_BH, HUD_BW, NeuralHud, NeuralHudSlot};
+use super::theme;
 
 #[derive(Resource, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CellListState {
@@ -34,6 +36,7 @@ impl Default for CellListState {
 pub(super) enum CellDetailView {
     Detail,
     List,
+    Stats,
 }
 
 impl CellDetailView {
@@ -41,6 +44,7 @@ impl CellDetailView {
         match self {
             CellDetailView::Detail => "detail",
             CellDetailView::List => "list",
+            CellDetailView::Stats => "stats",
         }
     }
 }
@@ -89,6 +93,9 @@ pub(super) struct DetailOnly;
 pub(super) struct ListOnly;
 
 #[derive(Component)]
+pub(super) struct StatsOnly;
+
+#[derive(Component)]
 pub(super) struct CellDetailMenuText;
 
 #[derive(Component)]
@@ -111,6 +118,7 @@ fn panel_node(left: bool, top_px: f32) -> Node {
         padding: UiRect::all(Val::Px(10.0)),
         flex_direction: FlexDirection::Column,
         row_gap: Val::Px(3.0),
+        border_radius: BorderRadius::all(Val::Px(theme::PANEL_RADIUS)),
         ..default()
     };
     if left {
@@ -124,8 +132,8 @@ fn panel_node(left: bool, top_px: f32) -> Node {
 }
 
 pub(super) fn setup_ui(mut commands: Commands) {
-    let bg = || BackgroundColor(Color::srgba(0.0, 0.05, 0.1, 0.7));
-    let header = TextColor(Color::srgb(0.55, 0.75, 0.9));
+    let bg = || BackgroundColor(theme::PANEL_BG);
+    let header = TextColor(theme::TEXT_HEADER);
 
     // 좌측: 생태계 통계 (숫자) + 평균 형질 막대
     commands
@@ -137,7 +145,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     font_size: 13.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.8, 0.95, 1.0)),
+                TextColor(theme::TEXT_PRIMARY),
                 StatsText,
             ));
             p.spawn((
@@ -182,7 +190,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     font_size: 12.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.85, 0.95, 1.0)),
+                TextColor(theme::TEXT_PRIMARY),
                 Node {
                     margin: UiRect::bottom(Val::Px(4.0)),
                     ..default()
@@ -195,14 +203,13 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     font_size: 10.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.78, 0.9, 0.95)),
+                TextColor(theme::TEXT_DIM),
                 Node {
                     margin: UiRect::top(Val::Px(2.0)),
                     ..default()
                 },
                 CellListText,
                 ListOnly,
-                Visibility::Hidden,
             ));
             // 상단 액션 바: 아이콘 버튼 (포커스/복제/삭제). 선택된 셀이 있을 때만 보인다.
             p.spawn((
@@ -212,9 +219,9 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     column_gap: Val::Px(6.0),
                     margin: UiRect::bottom(Val::Px(4.0)),
                     flex_shrink: 0.0,
+                    display: Display::None,
                     ..default()
                 },
-                Visibility::Hidden,
                 DetailOnly,
             ))
             .with_children(|bar| {
@@ -229,7 +236,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                             border_radius: BorderRadius::MAX,
                             ..default()
                         },
-                        BackgroundColor(action.color()),
+                        theme::button_visuals(action.color()),
                     ))
                     .with_children(|b| {
                         b.spawn((
@@ -249,7 +256,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     font_size: 13.0,
                     ..default()
                 },
-                TextColor(Color::srgb(1.0, 0.95, 0.7)),
+                TextColor(theme::TEXT_ACCENT),
                 InfoText,
                 DetailOnly,
             ));
@@ -263,6 +270,18 @@ pub(super) fn setup_ui(mut commands: Commands) {
                 },
             ))
             .with_children(|p| {
+                // 신경망 HUD 슬롯을 detail 컨텐츠 맨 위에 둬 스크롤 없이 바로 보이게 한다
+                p.spawn((
+                    NeuralHudSlot,
+                    Node {
+                        width: Val::Px(HUD_BW),
+                        height: Val::Px(HUD_BH),
+                        margin: UiRect::bottom(Val::Px(6.0)),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                    DetailOnly,
+                ));
                 p.spawn((
                     Text::new("preview"),
                     TextFont {
@@ -285,7 +304,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                         flex_shrink: 0.0,
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.0, 0.02, 0.04, 0.5)),
+                    BackgroundColor(theme::PANEL_INSET_BG),
                     DetailOnly,
                 ))
                 .with_children(|preview| {
@@ -367,17 +386,56 @@ pub(super) fn setup_ui(mut commands: Commands) {
                 ] {
                     spawn_bar(p, label, metric);
                 }
-                p.spawn((
-                    NeuralHudSlot,
-                    Node {
-                        width: Val::Px(HUD_BW),
-                        height: Val::Px(HUD_BH),
-                        margin: UiRect::top(Val::Px(8.0)),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    DetailOnly,
-                ));
+            });
+
+            // stats 뷰: 시계열 그래프 (인구수 등). 채널은 charts::CHANNELS 로 확장.
+            p.spawn((
+                Text::new("history  (count / ~1s, newest right)"),
+                TextFont {
+                    font_size: 11.0,
+                    ..default()
+                },
+                header,
+                Node {
+                    margin: UiRect::top(Val::Px(2.0)),
+                    ..default()
+                },
+                StatsOnly,
+            ));
+            p.spawn((
+                StatsChartSlot,
+                Node {
+                    width: Val::Px(CHART_W),
+                    height: Val::Px(CHART_H),
+                    margin: UiRect::top(Val::Px(4.0)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(theme::PANEL_INSET_BG),
+                StatsOnly,
+            ));
+            p.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(1.0),
+                    margin: UiRect::top(Val::Px(4.0)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                StatsOnly,
+            ))
+            .with_children(|leg| {
+                for i in 0..charts::CHANNELS.len() {
+                    leg.spawn((
+                        charts::LegendLine(i),
+                        Text::new(""),
+                        TextFont {
+                            font_size: 11.0,
+                            ..default()
+                        },
+                        TextColor(charts::channel_color(i)),
+                    ));
+                }
             });
         });
 
@@ -389,6 +447,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                 left: Val::Px(10.0),
                 bottom: Val::Px(10.0),
                 padding: UiRect::all(Val::Px(8.0)),
+                border_radius: BorderRadius::all(Val::Px(theme::PANEL_RADIUS)),
                 ..default()
             },
             bg(),
@@ -399,7 +458,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     "LMB click=select, drag=rotate | scroll zoom | WASD move, R/F up/down | SPACE pause | 1-4 speed",
                 ),
                 TextFont { font_size: 12.0, ..default() },
-                TextColor(Color::srgba(0.7, 0.8, 0.9, 0.9)),
+                TextColor(theme::TEXT_DIM),
             ));
         });
 
@@ -409,16 +468,17 @@ pub(super) fn setup_ui(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             padding: UiRect::all(Val::Px(4.0)),
+            border_radius: BorderRadius::all(Val::Px(theme::TOOLTIP_RADIUS)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.05, 0.1, 0.92)),
+        BackgroundColor(theme::TOOLTIP_BG),
         bevy::ui::GlobalZIndex(20),
         Text::new(""),
         TextFont {
             font_size: 12.0,
             ..default()
         },
-        TextColor(Color::srgb(0.85, 0.95, 1.0)),
+        TextColor(theme::TEXT_PRIMARY),
         Visibility::Hidden,
     ));
 }
@@ -472,7 +532,8 @@ pub(super) fn cell_list_filter_keys(
     if keys.just_pressed(KeyCode::Tab) {
         state.view = match state.view {
             CellDetailView::Detail => CellDetailView::List,
-            CellDetailView::List => CellDetailView::Detail,
+            CellDetailView::List => CellDetailView::Stats,
+            CellDetailView::Stats => CellDetailView::Detail,
         };
     }
     if keys.just_pressed(KeyCode::Digit5) {
@@ -489,28 +550,42 @@ pub(super) fn cell_list_filter_keys(
 pub(super) fn update_cell_detail_menu(
     state: Res<CellListState>,
     mut menu: Single<&mut Text, With<CellDetailMenuText>>,
-    mut detail: Query<&mut Visibility, (With<DetailOnly>, Without<ListOnly>, Without<ActionBar>)>,
-    mut list: Query<&mut Visibility, (With<ListOnly>, Without<DetailOnly>)>,
+    // Display 로 토글 → 숨긴 뷰는 레이아웃 공간을 차지하지 않는다(Visibility::Hidden 은 공간을 남김).
+    // 액션 바·신경망 슬롯은 각자 시스템이 Display 를 제어하므로 제외한다.
+    // 세 뷰 쿼리는 Without 로 서로 겹치지 않게 해 &mut Node 충돌을 피한다.
+    mut detail: Query<
+        &mut Node,
+        (
+            With<DetailOnly>,
+            Without<ListOnly>,
+            Without<StatsOnly>,
+            Without<ActionBar>,
+            Without<NeuralHudSlot>,
+        ),
+    >,
+    mut list: Query<&mut Node, (With<ListOnly>, Without<DetailOnly>, Without<StatsOnly>)>,
+    mut stats_only: Query<&mut Node, (With<StatsOnly>, Without<DetailOnly>, Without<ListOnly>)>,
 ) {
-    let detail_active = state.view == CellDetailView::Detail;
     menu.0 = format!(
         "[Tab] {}   filter {}   5 all  6 neural  7 sessile  8 ready",
         state.view.label(),
         state.filter.label()
     );
-    for mut vis in &mut detail {
-        *vis = if detail_active {
-            Visibility::Visible
+    let disp = |v: CellDetailView| {
+        if state.view == v {
+            Display::Flex
         } else {
-            Visibility::Hidden
-        };
+            Display::None
+        }
+    };
+    for mut node in &mut detail {
+        node.display = disp(CellDetailView::Detail);
     }
-    for mut vis in &mut list {
-        *vis = if detail_active {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
-        };
+    for mut node in &mut list {
+        node.display = disp(CellDetailView::List);
+    }
+    for mut node in &mut stats_only {
+        node.display = disp(CellDetailView::Stats);
     }
 }
 
