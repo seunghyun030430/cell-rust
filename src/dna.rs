@@ -56,6 +56,9 @@ pub struct Dna {
     pub touch: f32,
     /// 선호 수온 (0=한대, 1=열대)
     pub preferred_temp: f32,
+    /// 생애 학습률 — 출력 시냅스 가소성의 세기. 높으면 빨리 배우지만 대사 비용↑.
+    /// 학습 능력 자체가 진화한다(학습형 vs 본능형).
+    pub learn_rate: f32,
     /// 눈 목록 — 개수·방향이 자유롭게 진화한다. len() = 시각 입력 뉴런 수.
     pub eyes: Vec<Eye>,
     /// 섬모 목록 — 부착 방향·파워가 진화한다. 추진은 이들의 합력.
@@ -91,6 +94,7 @@ impl Dna {
             smell: rng.random(),
             touch: rng.random(),
             preferred_temp: rng.random(),
+            learn_rate: rng.random(),
             eyes,
             brain: BrainGenome::random(n_eyes, n_cilia, rng),
         }
@@ -116,6 +120,7 @@ impl Dna {
             &mut child.smell,
             &mut child.touch,
             &mut child.preferred_temp,
+            &mut child.learn_rate,
         ] {
             mut_gene(gene);
         }
@@ -222,6 +227,7 @@ impl Dna {
             + 0.3 * self.cilia_power() // 섬모 조직
             + 0.08 * self.photosynthesis
             + NEURAL_COST_PER_WEIGHT * self.brain.weight_count() as f32 // 신경 조직(W1+W2)
+            + LEARN_COST_COEF * self.learn_rate // 가소성(학습) 비용
     }
 
     /// 섬모 파워가 거의 없으면 정착성(식물형)

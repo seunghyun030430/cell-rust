@@ -32,13 +32,16 @@ pub struct Cell {
     pub attack_intent: bool,
     /// 신경망의 번식 의지 — 조건이 돼도 이게 켜져야 번식한다(정착성은 항상 허용)
     pub reproduce_intent: bool,
+    /// 직전 학습 틱의 에너지 — 헤비안 보상(Δ에너지) 계산용
+    pub prev_energy: f32,
 }
 
 impl Cell {
     pub fn new(dna: &Dna, generation: u32, energy_ratio: f32) -> Self {
         let capacity = dna.energy_capacity();
+        let energy = capacity * energy_ratio;
         Self {
-            energy: capacity * energy_ratio,
+            energy,
             capacity,
             growth: 0.45,
             age: 0.0,
@@ -47,6 +50,7 @@ impl Cell {
             exertion: 0.0,
             attack_intent: true,
             reproduce_intent: true,
+            prev_energy: energy,
         }
     }
 
@@ -128,7 +132,7 @@ pub fn spawn_cell(
     let cell = Cell::new(&dna, generation, energy_ratio);
     let radius = cell.radius(&dna);
     let material = body_material(cache, materials, dna.color());
-    let brain = Brain::new(dna.eyes.len(), dna.cilia.len());
+    let brain = Brain::new(&dna.brain, dna.eyes.len());
     let teeth = dna.teeth;
     let cilia_spec: Vec<(Vec3, Vec3, Vec3, f32)> =
         dna.cilia.iter().map(|c| (c.pos, c.fwd, c.trans, c.power)).collect();
@@ -318,6 +322,21 @@ fn metabolism(time: Res<Time>, mut cells: Query<(&Transform, &Dna, &mut Cell)>) 
     }
 }
 
+/// 생애 학습(보상조절 헤비안): 직전 틱 대비 에너지 변화(보상)로 출력 시냅스를 갱신한다.
+/// 정착성 개체는 신경망을 안 쓰므로 건너뛴다. 학습은 Brain.w2(가소적 복사본)만 바꾸고
+/// 유전체는 그대로라, 결과는 유전되지 않는다(다윈식; 학습 능력만 진화).
+fn hebbian_learning(mut cells: Query<(&Dna, &mut Brain, &mut Cell)>) {
+    for (dna, mut brain, mut cell) in cells.iter_mut() {
+        if !cell.alive || dna.is_sessile() {
+            continue;
+        }
+        let reward =
+            ((cell.energy - cell.prev_energy) / cell.capacity.max(1.0) * REWARD_GAIN).clamp(-1.0, 1.0);
+        cell.prev_energy = cell.energy;
+        brain.reward_modulate(dna.learn_rate * LEARN_RATE_SCALE, reward);
+    }
+}
+
 /// 섬모 박자 애니메이션: 추진 중인 셀의 섬모를 base_rot 둘레로 흔들어 헤엄치는 모습을 낸다.
 /// (정지/정착성 개체는 건드리지 않아 트랜스폼 전파 비용을 아낀다)
 fn animate_cilia(
@@ -342,7 +361,7 @@ pub struct CellPlugin;
 impl Plugin for CellPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, (init_assets, spawn_initial_population).chain())
-            .add_systems(Update, metabolism.in_set(SimSet::Life))
+            .add_systems(Update, (metabolism, hebbian_learning).chain().in_set(SimSet::Life))
             .add_systems(Update, animate_cilia);
     }
 }

@@ -12,6 +12,10 @@ use rand::Rng;
 
 pub const N_HIDDEN: usize = 8;
 pub const CORE_INPUTS: usize = 11;
+/// eligibility trace 감쇠 — 보상이 늦게 와도 직전 발화에 귀속시키는 잔향(0~1)
+const ELIG_DECAY: f32 = 0.92;
+/// 가소적 출력 가중치 절댓값 상한 — 헤비안 발산 방지
+const W2_CLAMP: f32 = 4.0;
 /// 섬모와 무관한 고정 출력 수 (공격·번식)
 pub const FIXED_OUTPUTS: usize = 2;
 pub const IN_ENERGY: usize = 0;
@@ -131,22 +135,30 @@ impl BrainGenome {
     }
 }
 
-/// 셀의 두뇌 상태(활성값 + 재귀 맥락). 가중치는 DNA의 BrainGenome 에 있다.
+/// 셀의 두뇌 상태(활성값 + 재귀 맥락 + 생애 학습되는 출력 시냅스).
+/// W1/b1/b2 는 DNA의 BrainGenome(고정·유전)에 있고, 출력층 W2 는 여기서 가소적으로 변한다.
 #[derive(Component)]
 pub struct Brain {
     pub input: Vec<f32>,  // len = CORE_INPUTS + n_eyes
     pub hidden: [f32; N_HIDDEN],
     pub output: Vec<f32>, // len = n_cilia + FIXED_OUTPUTS
     context: [f32; N_HIDDEN],
+    /// 출력층 시냅스의 가소적 복사본(태어날 때 genome.w2 복제). 추론·학습에 이걸 쓴다.
+    /// 유전체는 안 바뀌므로 학습 결과는 유전되지 않는다(다윈식; 볼드윈 효과).
+    pub w2: Vec<f32>,
+    /// eligibility trace: 최근 (은닉×출력) 상관의 잔향. 보상과 곱해 w2 를 갱신.
+    elig: Vec<f32>,
 }
 
 impl Brain {
-    pub fn new(n_eyes: usize, n_cilia: usize) -> Self {
+    pub fn new(genome: &BrainGenome, n_eyes: usize) -> Self {
         Self {
             input: vec![0.0; input_count(n_eyes)],
             hidden: [0.0; N_HIDDEN],
-            output: vec![0.0; output_count(n_cilia)],
+            output: vec![0.0; genome.b2.len()],
             context: [0.0; N_HIDDEN],
+            w2: genome.w2.clone(),
+            elig: vec![0.0; genome.w2.len()],
         }
     }
 
@@ -178,15 +190,36 @@ impl Brain {
         }
         let n_out = genome.b2.len();
         self.output.resize(n_out, 0.0);
+        // 출력층은 가소적 복사본(self.w2)으로 추론한다 (genome.w2 가 아니라).
         for o in 0..n_out {
             let mut sum = genome.b2[o];
             for (h, &hv) in hidden.iter().enumerate() {
-                sum += genome.w2[o * N_HIDDEN + h] * hv;
+                sum += self.w2[o * N_HIDDEN + h] * hv;
             }
             self.output[o] = sum.tanh();
+        }
+        // eligibility trace 갱신: pre(은닉)×post(출력) 상관을 잔향으로 누적
+        for o in 0..n_out {
+            let post = self.output[o];
+            for h in 0..N_HIDDEN {
+                let idx = o * N_HIDDEN + h;
+                self.elig[idx] = ELIG_DECAY * self.elig[idx] + hidden[h] * post;
+            }
         }
         self.context = hidden;
         self.hidden = hidden;
         self.input = inputs;
+    }
+
+    /// 보상조절 헤비안(3-factor): 보상 r 로 eligibility 를 가중해 출력 시냅스를 갱신.
+    /// r>0(에너지 이득)이면 직전에 함께 발화한 연결을 강화 → 조작적 조건화가 창발한다.
+    pub fn reward_modulate(&mut self, lr: f32, reward: f32) {
+        if lr <= 0.0 || reward == 0.0 {
+            return;
+        }
+        let step = lr * reward;
+        for (w, &e) in self.w2.iter_mut().zip(self.elig.iter()) {
+            *w = (*w + step * e).clamp(-W2_CLAMP, W2_CLAMP);
+        }
     }
 }

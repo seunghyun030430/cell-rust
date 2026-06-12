@@ -164,7 +164,9 @@ pub(super) fn draw_neural_net(
         gizmos.line_2d(to_world(corners[k]), to_world(corners[(k + 1) % 4]), frame);
     }
 
-    let (w1, w2) = (&dna.brain.w1, &dna.brain.w2);
+    // 입력→은닉은 유전 가중치(W1), 은닉→출력은 **생애 학습으로 변하는** 가소적 W2 를
+    // 그린다 → 셀이 배우면 연결선이 실시간으로 변하는 게 보인다.
+    let (w1, w2) = (&dna.brain.w1, &brain.w2);
     // 연결선: 입력 → 은닉
     for hh in 0..N_HIDDEN {
         let hp = to_world(neural_node_px(1, hh, n_in, n_out, rect));
