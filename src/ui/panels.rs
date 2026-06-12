@@ -412,6 +412,8 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     ("density", Metric::SelDensity),
                     ("photo", Metric::SelPhoto),
                     ("teeth", Metric::SelTeeth),
+                    ("hardness", Metric::SelHardness),
+                    ("mouth", Metric::SelMouth),
                     ("sucker", Metric::SelSucker),
                     ("eyes", Metric::SelEyes),
                     ("smell", Metric::SelSmell),

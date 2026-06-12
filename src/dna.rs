@@ -26,6 +26,14 @@ pub struct Cilium {
     pub power: f32,
 }
 
+/// 입: 몸-국소 **부착 방향 pos**(표면 어디에 입이 있는지)와 **크기 size**.
+/// 먹이는 이 입 지점에 닿아야 섭취되고, size 가 삼킬 수 있는 먹이의 최대 크기를 정한다.
+#[derive(Clone)]
+pub struct Mouth {
+    pub pos: Vec3,
+    pub size: f32,
+}
+
 fn random_unit(rng: &mut impl Rng) -> Vec3 {
     let v = Vec3::new(
         rng.random_range(-1.0..1.0),
@@ -46,9 +54,13 @@ pub struct Dna {
     pub density: f32,
     /// 광합성 능력 — 생산자 형질 (빛이 있어야 작동)
     pub photosynthesis: f32,
-    /// 이빨 — 포식 형질
+    /// 이빨 — 깨무는 힘(강도 이하의 몸·무기물을 부순다)
     pub teeth: f32,
-    /// 빨판 — 기생 형질
+    /// 몸 강도(armor) — 클수록 포식에 잘 안 부서진다(기생엔 무력)
+    pub hardness: f32,
+    /// 입 — 부착 위치·크기. 먹이는 입에 닿아야, 입 크기 이하만 삼킨다.
+    pub mouth: Mouth,
+    /// 빨판 — 기생 형질 (부숴 삼킬 수 없는 대상을 흡수)
     pub sucker: f32,
     /// 후각 (무방향 전방위)
     pub smell: f32,
@@ -90,6 +102,8 @@ impl Dna {
             cilia,
             photosynthesis: rng.random(),
             teeth: rng.random(),
+            hardness: rng.random(),
+            mouth: Mouth { pos: random_unit(rng), size: rng.random() },
             sucker: rng.random(),
             smell: rng.random(),
             touch: rng.random(),
@@ -116,6 +130,8 @@ impl Dna {
             &mut child.density,
             &mut child.photosynthesis,
             &mut child.teeth,
+            &mut child.hardness,
+            &mut child.mouth.size,
             &mut child.sucker,
             &mut child.smell,
             &mut child.touch,
@@ -123,6 +139,12 @@ impl Dna {
             &mut child.learn_rate,
         ] {
             mut_gene(gene);
+        }
+
+        // 입 부착 위치 변이 (눈처럼 방향이 진화)
+        if rng.random::<f32>() < MUTATION_CHANCE {
+            child.mouth.pos =
+                (child.mouth.pos + random_unit(rng) * EYE_DIR_SIGMA).normalize_or(Vec3::Z);
         }
 
         // 눈 방향·시력 변이
@@ -210,15 +232,32 @@ impl Dna {
         40.0 + 160.0 * self.size
     }
 
-    /// 공격력: 이빨 × 현재 몸 크기
-    pub fn attack(&self, radius: f32) -> f32 {
-        self.teeth * radius
+    /// 깨무는 힘 — 이 값 이상의 강도를 가진 몸·무기물을 부순다 (큰 입·이빨일수록 강함)
+    pub fn bite_force(&self, radius: f32) -> f32 {
+        self.teeth * (BITE_SIZE_BASE + radius)
+    }
+
+    /// 몸 강도(armor) — 힘과 같은 단위. 이 이상의 힘이라야 부숴 먹힌다.
+    pub fn body_hardness(&self, radius: f32) -> f32 {
+        self.hardness * (BITE_SIZE_BASE + radius)
+    }
+
+    /// 삼킬 수 있는 먹이의 최대 반지름 (입 크기에서 결정)
+    pub fn max_food_radius(&self) -> f32 {
+        MOUTH_MIN_GAPE + self.mouth.size * MOUTH_GAPE_RANGE
+    }
+
+    /// 입의 몸-국소 방향(정규화)
+    pub fn mouth_dir(&self) -> Vec3 {
+        self.mouth.pos.normalize_or(Vec3::Z)
     }
 
     /// 형질 유지비 (에너지/초). 감각·신경망 모두 비용이 있어 "입력이 많다고 무조건 이득"이 아니다.
     pub fn maintenance(&self) -> f32 {
         0.2 + 0.4 * self.size
             + 0.6 * self.teeth
+            + HARDNESS_COST_COEF * self.hardness // 강도(armor) 조직
+            + MOUTH_COST_COEF * self.mouth.size  // 입 조직
             + 0.4 * self.sucker
             + 0.22 * self.vision_acuity()      // 눈 조직
             + 0.2 * self.smell

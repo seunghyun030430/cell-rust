@@ -79,8 +79,30 @@ pub const MAX_NUTRIENT: usize = 4000;
 pub const MINERAL_SPAWN_INTERVAL: f32 = 0.5;
 /// 한 주기에 생성하는 무기질 개수
 pub const MINERAL_PER_SPAWN: usize = 10;
-/// 무기질 한 조각의 에너지
-pub const MINERAL_ENERGY: f32 = 14.0;
+
+// 무기물 3종 A/B/C: (반지름, 강도 hardness, 에너지). A→C 로 단단·크고 에너지↑.
+// 단단한 것(B/C)은 강한 이빨 힘이 있어야 부숴 먹을 수 있고, 큰 것은 큰 입이 필요하다.
+pub const MINERAL_KINDS: [(f32, f32, f32); 3] = [
+    (0.22, 0.0, 9.0),   // A: 무름·작음 — 누구나(이빨 없어도)
+    (0.34, 0.45, 22.0), // B: 보통 — 어느 정도 이빨 필요
+    (0.50, 0.85, 48.0), // C: 단단·큼·고에너지 — 강한 이빨 + 큰 입
+];
+/// 무기물 생성 시 A/B/C 등장 가중치 (무를수록 흔함)
+pub const MINERAL_WEIGHTS: [f32; 3] = [0.6, 0.3, 0.1];
+
+// ---------- 섭취 모델 (입=크기·위치, 이빨=힘, 강도) ----------
+/// 입 크기(0~1) → 삼킬 수 있는 먹이 최대 반지름 = MIN + size×RANGE
+pub const MOUTH_MIN_GAPE: f32 = 0.2;
+pub const MOUTH_GAPE_RANGE: f32 = 1.4;
+/// 입 접촉 여유: 입 지점에서 (대상 반지름 + 이 값) 안이면 닿은 것으로 본다
+pub const MOUTH_REACH: f32 = 0.4;
+/// 깨무는 힘 = teeth × (BITE_SIZE_BASE + 반지름). 강도(armor)도 같은 단위로 환산해
+/// "이빨 힘 vs 강도" 대결이 본질이 되게 한다.
+pub const BITE_SIZE_BASE: f32 = 0.5;
+/// 강도(armor) 유지비 계수 — 단단할수록 비싸다(포식엔 강하나 기생엔 무력)
+pub const HARDNESS_COST_COEF: f32 = 0.5;
+/// 입 유지비 계수 — 큰 입은 비싸다
+pub const MOUTH_COST_COEF: f32 = 0.3;
 
 // ---------- 충돌 ----------
 /// 셀끼리 겹쳤을 때 밀어내는 강도 (0~1, 프레임당 분리 비율)

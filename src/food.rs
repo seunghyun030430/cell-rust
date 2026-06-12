@@ -10,16 +10,19 @@ use crate::config::*;
 use crate::dna::Dna;
 use crate::spatial::SpatialGrid;
 
-/// 먹을 수 있는 영양분 입자
+/// 먹을 수 있는 영양분 입자. 강도(hardness) 이상의 깨무는 힘이 있어야 부숴 먹을 수 있고,
+/// 반지름(=Transform 스케일)이 입 크기 이하라야 삼킨다.
 #[derive(Component)]
 pub struct Food {
     pub energy: f32,
+    pub hardness: f32,
 }
 
 #[derive(Resource)]
 pub struct FoodAssets {
     pub mesh: Handle<Mesh>,
-    pub material: Handle<StandardMaterial>,
+    /// 무기물 종류 A/B/C 별 머티리얼 (색으로 구분)
+    pub mats: [Handle<StandardMaterial>; 3],
 }
 
 fn init_food_assets(
@@ -27,23 +30,36 @@ fn init_food_assets(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let mat = |rgb: (f32, f32, f32)| StandardMaterial {
+        base_color: Color::srgb(rgb.0, rgb.1, rgb.2),
+        emissive: LinearRgba::new(rgb.0 * 0.1, rgb.1 * 0.1, rgb.2 * 0.1, 1.0),
+        perceptual_roughness: 1.0,
+        ..default()
+    };
     commands.insert_resource(FoodAssets {
         mesh: meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap()),
-        material: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.6, 0.62, 0.55), // 무기질빛 회백색
-            emissive: LinearRgba::new(0.05, 0.05, 0.05, 1.0),
-            perceptual_roughness: 1.0,
-            ..default()
-        }),
+        mats: [
+            materials.add(mat((0.70, 0.72, 0.60))), // A: 무른 회백색
+            materials.add(mat((0.72, 0.58, 0.35))), // B: 단단한 황갈색
+            materials.add(mat((0.55, 0.45, 0.70))), // C: 가장 단단한 보랏빛 광석
+        ],
     });
 }
 
-fn spawn_one(commands: &mut Commands, assets: &FoodAssets, pos: Vec3, energy: f32, scale: f32) {
+fn spawn_one(
+    commands: &mut Commands,
+    assets: &FoodAssets,
+    pos: Vec3,
+    energy: f32,
+    radius: f32,
+    hardness: f32,
+    kind: usize,
+) {
     commands.spawn((
-        Food { energy },
+        Food { energy, hardness },
         Mesh3d(assets.mesh.clone()),
-        MeshMaterial3d(assets.material.clone()),
-        Transform::from_translation(pos).with_scale(Vec3::splat(scale)),
+        MeshMaterial3d(assets.mats[kind].clone()),
+        Transform::from_translation(pos).with_scale(Vec3::splat(radius)),
     ));
 }
 
@@ -64,8 +80,22 @@ pub fn spawn_detritus(
             rng.random_range(-1.0..1.0),
             rng.random_range(-1.0..1.0),
         ) * body_radius;
-        spawn_one(commands, assets, pos + offset, e_each, r);
+        // 사체는 무른 유기물 — A 종류(강도 0)로 둬 청소부가 쉽게 먹는다
+        spawn_one(commands, assets, pos + offset, e_each, r, 0.0, 0);
     }
+}
+
+/// A/B/C 가중치로 무기물 종류 하나를 고른다
+fn pick_mineral_kind(rng: &mut impl Rng) -> usize {
+    let total: f32 = MINERAL_WEIGHTS.iter().sum();
+    let mut pick = rng.random_range(0.0..total);
+    for (k, &w) in MINERAL_WEIGHTS.iter().enumerate() {
+        if pick < w {
+            return k;
+        }
+        pick -= w;
+    }
+    0
 }
 
 /// 외부 무기질이 월드 랜덤 좌표에 주기적으로 생성된다 (에너지의 외부 입력)
@@ -92,7 +122,9 @@ fn spawn_minerals(
             rng.random_range(-DEPTH..-1.0),
             rng.random_range(-HALF_Z..HALF_Z),
         );
-        spawn_one(&mut commands, &assets, pos, MINERAL_ENERGY, 0.3);
+        let kind = pick_mineral_kind(&mut rng);
+        let (radius, hardness, energy) = MINERAL_KINDS[kind];
+        spawn_one(&mut commands, &assets, pos, energy, radius, hardness, kind);
         n += 1;
     }
 }
@@ -106,36 +138,48 @@ fn food_sink(time: Res<Time>, mut food: Query<&mut Transform, With<Food>>) {
     }
 }
 
-/// 접촉한 셀이 영양분을 주워 먹는다 (공간 격자로 가속)
+/// 접촉한 셀이 영양분을 주워 먹는다 (공간 격자로 가속).
+/// **입에 닿아야** 하고, 무기물 반지름이 입 크기 이하이며, 깨무는 힘 ≥ 무기물 강도라야 먹는다.
+/// (무른 A는 힘 0이라 이빨 없어도 OK → 초식/청소부 niche)
 fn eat_food(
     mut commands: Commands,
     mut cells: Query<(Entity, &Transform, &Dna, &mut Cell)>,
     food: Query<(Entity, &Transform, &Food)>,
 ) {
-    let list: Vec<(Entity, Vec3, f32)> = cells
+    // (엔티티, 입 월드좌표, 입 접촉 반경, 삼킬 최대 반지름, 깨무는 힘)
+    let foragers: Vec<(Entity, Vec3, f32, f32, f32)> = cells
         .iter()
         .filter(|(_, _, _, c)| c.alive)
-        .map(|(e, t, dna, c)| (e, t.translation, c.radius(dna)))
+        .map(|(e, t, dna, c)| {
+            let radius = c.radius(dna);
+            let mouth = t.translation + (t.rotation * dna.mouth_dir()) * radius;
+            (e, mouth, MOUTH_REACH + radius, dna.max_food_radius(), dna.bite_force(radius))
+        })
         .collect();
-    if list.is_empty() {
+    if foragers.is_empty() {
         return;
     }
-    let grid = SpatialGrid::from_positions(4.0, list.iter().map(|c| c.1));
+    let grid = SpatialGrid::from_positions(4.0, foragers.iter().map(|c| c.1));
 
     let mut eaten: Vec<(Entity, f32, Entity)> = Vec::new();
     for (food_e, food_t, f) in food.iter() {
         let fp = food_t.translation;
         let fr = food_t.scale.x;
         let mut best: Option<(f32, usize)> = None;
-        grid.for_each_near(fp, fr + 1.6, |i| {
-            let (_, cp, cr) = list[i];
-            let d = fp.distance(cp);
-            if d < fr + cr && best.is_none_or(|(bd, _)| d < bd) {
+        grid.for_each_near(fp, fr + MOUTH_REACH + 2.2, |i| {
+            let (_, mouth, reach, max_food_r, bite) = foragers[i];
+            let d = fp.distance(mouth);
+            // 입 접촉 + 크기 통과 + 힘 통과
+            if d <= fr + reach
+                && fr <= max_food_r
+                && bite >= f.hardness
+                && best.is_none_or(|(bd, _)| d < bd)
+            {
                 best = Some((d, i));
             }
         });
         if let Some((_, i)) = best {
-            eaten.push((list[i].0, f.energy * NUTRIENT_EFFICIENCY, food_e));
+            eaten.push((foragers[i].0, f.energy * NUTRIENT_EFFICIENCY, food_e));
         }
     }
 

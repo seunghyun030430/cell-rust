@@ -84,6 +84,7 @@ pub struct CellAssets {
     pub cylinder: Handle<Mesh>, // 섬모
     pub tooth_mat: Handle<StandardMaterial>,
     pub cilia_mat: Handle<StandardMaterial>,
+    pub mouth_mat: Handle<StandardMaterial>, // 입(섭취 부위) 표식
 }
 
 /// 몸 색 머티리얼 캐시. 색을 양자화해 재사용 → 대규모 개체군에서 드로우콜 배칭.
@@ -134,6 +135,8 @@ pub fn spawn_cell(
     let material = body_material(cache, materials, dna.color());
     let brain = Brain::new(&dna.brain, dna.eyes.len());
     let teeth = dna.teeth;
+    let mouth_dir = dna.mouth_dir();
+    let mouth_size = dna.mouth.size;
     let cilia_spec: Vec<(Vec3, Vec3, Vec3, f32)> =
         dna.cilia.iter().map(|c| (c.pos, c.fwd, c.trans, c.power)).collect();
 
@@ -152,7 +155,7 @@ pub fn spawn_cell(
 
     // 부속기관(이빨/섬모)을 자식 메시로 붙인다. 부모 스케일(=반지름)을 따라 자동으로 커진다.
     commands.entity(id).with_children(|p| {
-        spawn_appendages(p, assets, teeth, &cilia_spec);
+        spawn_appendages(p, assets, teeth, mouth_dir, mouth_size, &cilia_spec);
     });
     id
 }
@@ -164,28 +167,46 @@ pub struct Cilium {
     phase: f32,
 }
 
-/// 이빨(앞쪽 원뿔)과 섬모(부착 방향마다 가는 막대)를 형질에 맞춰 붙인다.
+/// 입(섭취 부위) 표식 + 이빨(입 둘레 원뿔) + 섬모(부착 방향마다 가는 막대)를 형질에 맞춰 붙인다.
 /// cilia = [(부착 방향, 파워)] — 파워가 셀수록 길고 굵게 그린다.
 fn spawn_appendages(
     p: &mut ChildSpawnerCommands,
     assets: &CellAssets,
     teeth: f32,
+    mouth_dir: Vec3,
+    mouth_size: f32,
     cilia: &[(Vec3, Vec3, Vec3, f32)], // (부착위치 pos, 전방 fwd, 횡 trans, 파워)
 ) {
     // 원거리 개체에선 부속기관을 컬링(LOD). 카메라 거리가 APPENDAGE_LOD_DIST 를 넘으면
     // 엔진이 자동으로 그리지 않는다 — 섬모 2가닥×다수로 늘어난 메시를 줌아웃 시 절약.
     let lod = || VisibilityRange::abrupt(0.0, APPENDAGE_LOD_DIST);
 
-    // 이빨: 앞쪽(+Z)에 원뿔 다발. 형질이 강할수록 많고 길다.
+    // 입: 부착 방향에 어두운 구체로 표시. 크기가 클수록 큰 먹이를 삼킨다.
+    let mouth_dir = mouth_dir.normalize_or(Vec3::Z);
+    let gape = 0.18 + 0.4 * mouth_size;
+    p.spawn((
+        Mesh3d(assets.sphere.clone()),
+        MeshMaterial3d(assets.mouth_mat.clone()),
+        Transform {
+            translation: mouth_dir * 0.92,
+            scale: Vec3::splat(gape),
+            ..default()
+        },
+        lod(),
+    ));
+
+    // 이빨: 입 둘레에 원뿔 다발(입 방향 기준). 형질이 강할수록 많고 길다.
     if teeth > 0.2 {
+        let to_mouth = Quat::from_rotation_arc(Vec3::Z, mouth_dir);
         let n = (1.0 + 5.0 * teeth) as usize;
         let len = 0.3 + 0.5 * teeth;
         for i in 0..n {
             let angle = i as f32 / n as f32 * std::f32::consts::TAU;
             let tilt = 0.6_f32;
-            let dir = (Vec3::Z * tilt.cos()
+            let local = (Vec3::Z * tilt.cos()
                 + (Vec3::X * angle.cos() + Vec3::Y * angle.sin()) * tilt.sin())
             .normalize();
+            let dir = to_mouth * local;
             p.spawn((
                 Mesh3d(assets.cone.clone()),
                 MeshMaterial3d(assets.tooth_mat.clone()),
@@ -275,12 +296,19 @@ fn init_assets(
         perceptual_roughness: 0.8,
         ..default()
     });
+    let mouth_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.15, 0.02, 0.04), // 어두운 입 구멍
+        emissive: LinearRgba::new(0.12, 0.0, 0.02, 1.0),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
     commands.insert_resource(CellAssets {
         sphere: meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap()),
         cone: meshes.add(Cone::new(0.5, 1.0).mesh()),
         cylinder: meshes.add(Cylinder::new(1.0, 1.0).mesh()),
         tooth_mat,
         cilia_mat,
+        mouth_mat,
     });
     commands.insert_resource(MaterialCache::default());
 }

@@ -13,14 +13,22 @@ use crate::dna::Dna;
 use crate::physics::{AngularVelocity, Velocity};
 use crate::spatial::SpatialGrid;
 
-/// 상호작용 판정에 필요한 다른 셀의 요약 정보
+/// 상호작용 판정에 필요한 다른 셀의 요약 정보 (입 위치·크기, 깨무는 힘, 몸 강도)
 #[derive(Clone, Copy)]
 pub struct Snapshot {
     pub entity: Entity,
     pub pos: Vec3,
     pub radius: f32,
-    pub attack: f32,
-    pub teeth: f32,
+    /// 입의 월드 좌표 (몸-국소 방향 × 반지름)
+    pub mouth_pos: Vec3,
+    /// 입 접촉 여유
+    pub mouth_reach: f32,
+    /// 삼킬 수 있는 먹이 최대 반지름
+    pub max_food_radius: f32,
+    /// 깨무는 힘
+    pub bite_force: f32,
+    /// 몸 강도(armor)
+    pub body_hardness: f32,
     pub sucker: f32,
     /// 이 셀이 지금 공격할 의지가 있는지 (신경망 결정)
     pub attack_intent: bool,
@@ -29,27 +37,36 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn capture(entity: Entity, transform: &Transform, dna: &Dna, cell: &Cell) -> Self {
         let radius = cell.radius(dna);
+        let mouth_pos = transform.translation + (transform.rotation * dna.mouth_dir()) * radius;
         Self {
             entity,
             pos: transform.translation,
             radius,
-            attack: dna.attack(radius),
-            teeth: dna.teeth,
+            mouth_pos,
+            // 입의 유효 섭취 반경: 몸 크기에 비례하는 전방 섭취 구역(뒤쪽은 닿지 않음)
+            mouth_reach: MOUTH_REACH + radius,
+            max_food_radius: dna.max_food_radius(),
+            bite_force: dna.bite_force(radius),
+            body_hardness: dna.body_hardness(radius),
             sucker: dna.sucker,
             attack_intent: cell.attack_intent,
         }
     }
 
-    /// 포식 가능 판정: 이빨이 있고, 공격력에서 확실히 우위이며, 삼킬 수 있는 크기
+    /// 부숴 삼킬 수 있나(포식): 입 크기 ≥ 먹이, 깨무는 힘 ≥ 먹이 강도.
+    /// 접촉(입에 닿았는지)은 별도(mouth_touches) — 감각 단계에선 "닿으면 먹을 수 있나"만 본다.
     pub fn can_eat(&self, prey: &Snapshot) -> bool {
-        self.teeth >= 0.15
-            && self.attack > prey.attack * 1.4 + 0.05
-            && self.radius * 1.5 >= prey.radius
+        prey.radius <= self.max_food_radius && self.bite_force >= prey.body_hardness
     }
 
-    /// 기생 가능 판정: 빨판이 있고, 상대가 자기보다 커야 함
+    /// 빨판으로 흡수 가능(기생): 빨판이 있고, 부숴 삼킬 수 없는(너무 단단/큰) 상대.
     pub fn can_suck(&self, host: &Snapshot) -> bool {
-        self.sucker >= 0.25 && host.radius > self.radius * 1.1
+        self.sucker >= 0.25 && !self.can_eat(host)
+    }
+
+    /// 내 입이 대상에 닿았나 (입 지점 기준 — 몸 아무데나가 아님)
+    pub fn mouth_touches(&self, other: &Snapshot) -> bool {
+        self.mouth_pos.distance(other.pos) <= other.radius + self.mouth_reach
     }
 }
 

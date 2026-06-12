@@ -37,29 +37,28 @@ fn eat(time: Res<Time>, mut cells: Query<(Entity, &Transform, &Dna, &mut Cell)>)
     let max_radius = 1.6;
     let grid = SpatialGrid::from_positions(max_radius * 2.2, snapshots.iter().map(|s| s.pos));
 
-    // 1차 패스: 접촉 쌍에서 발생할 상호작용 수집
+    // 1차 패스: 접촉 쌍에서 발생할 상호작용 수집.
+    // 섭취는 **입(특정 부위)이 대상에 닿아야** 일어난다(몸 아무데나 닿는다고 먹지 않음).
+    // 입에 닿았고 의지가 켜져 있을 때: 부숴 삼킬 수 있으면 포식, 아니면(빨판) 흡수.
     let mut interactions = Vec::new();
     for i in 0..snapshots.len() {
         let a = &snapshots[i];
-        grid.for_each_near(a.pos, a.radius + max_radius + 0.3, |j| {
+        grid.for_each_near(a.pos, a.radius + max_radius + MOUTH_REACH + 0.5, |j| {
             if j <= i {
                 return;
             }
             let b = &snapshots[j];
-            let contact = a.radius + b.radius + 0.3;
-            if a.pos.distance_squared(b.pos) > contact * contact {
-                return;
-            }
-            // 능력(can_*)이 돼도 공격 의지가 켜져 있어야 실제로 문다/빨아먹는다
-            if a.can_eat(b) && a.attack_intent {
-                interactions.push(Interaction::Predation { eater: a.entity, victim: b.entity });
-            } else if b.can_eat(a) && b.attack_intent {
-                interactions.push(Interaction::Predation { eater: b.entity, victim: a.entity });
-            } else {
-                if a.can_suck(b) && a.attack_intent {
+            if a.attack_intent && a.mouth_touches(b) {
+                if a.can_eat(b) {
+                    interactions.push(Interaction::Predation { eater: a.entity, victim: b.entity });
+                } else if a.can_suck(b) {
                     interactions.push(Interaction::Suck { parasite: a.entity, host: b.entity });
                 }
-                if b.can_suck(a) && b.attack_intent {
+            }
+            if b.attack_intent && b.mouth_touches(a) {
+                if b.can_eat(a) {
+                    interactions.push(Interaction::Predation { eater: b.entity, victim: a.entity });
+                } else if b.can_suck(a) {
                     interactions.push(Interaction::Suck { parasite: b.entity, host: a.entity });
                 }
             }
