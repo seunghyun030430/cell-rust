@@ -6,7 +6,7 @@ use crate::brain::Brain;
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
-use crate::spatial::SpatialGrid;
+use crate::spatial::{living_snapshots, SpatialIndex};
 
 #[derive(Component, Default)]
 pub struct Velocity(pub Vec3);
@@ -58,8 +58,7 @@ fn movement(
         cell.exertion = exertion;
 
         // 직선: 몸-국소 합력을 월드로. 근력(speed)=전역 효율, 몸집↑일수록 둔함.
-        let swim_accel =
-            (transform.rotation * force) * (1.5 + 6.0 * dna.speed) / (0.4 + radius);
+        let swim_accel = (transform.rotation * force) * (1.5 + 6.0 * dna.speed) / (0.4 + radius);
         let accel = swim_accel + Vec3::Y * buoyancy_accel;
         velocity.0 += accel * dt;
         velocity.0 *= (1.0 - DRAG * dt).max(0.0);
@@ -103,44 +102,41 @@ fn movement(
     }
 }
 
-/// 셀 간 충돌: 겹치면 서로 밀어내 물리적으로 통과하지 못하게 한다 (공간 격자로 가속)
-fn collisions(mut cells: Query<(Entity, &mut Transform, &Dna, &Cell)>) {
-    // 살아있는 셀의 (엔티티, 위치, 반지름) 스냅샷
-    let snaps: Vec<(Entity, Vec3, f32)> = cells
-        .iter()
-        .filter(|(_, _, _, c)| c.alive)
-        .map(|(e, t, dna, c)| (e, t.translation, c.radius(dna)))
-        .collect();
-    if snaps.len() < 2 {
+/// 셀 간 충돌: 겹치면 서로 밀어내 물리적으로 통과하지 못하게 한다 (공간 격자로 가속).
+/// 이동(movement) 직후의 위치로 인덱스를 만들어 같은 프레임 안에서 겹침을 해소한다.
+fn collisions(
+    mut cells: Query<(Entity, &mut Transform, &Dna, &Cell)>,
+    mut index: Local<SpatialIndex>,
+    mut disp: Local<Vec<Vec3>>,
+) {
+    index.rebuild(MAX_BODY_RADIUS * 2.2, living_snapshots(cells.iter()), |s| {
+        s.pos
+    });
+    let count = index.snapshots().len();
+    if count < 2 {
         return;
     }
 
-    let max_radius = 1.6; // adult_radius 최대값
-    let grid = SpatialGrid::from_positions(max_radius * 2.2, snaps.iter().map(|s| s.1));
-
-    let mut disp = vec![Vec3::ZERO; snaps.len()];
-    for i in 0..snaps.len() {
-        let (_, pi, ri) = snaps[i];
-        grid.for_each_near(pi, ri + max_radius, |j| {
-            if j <= i {
-                return;
-            }
-            let (_, pj, rj) = snaps[j];
-            let delta = pi - pj;
+    disp.clear();
+    disp.resize(count, Vec3::ZERO);
+    index.for_each_unordered_pair(
+        |a| a.radius + MAX_BODY_RADIUS,
+        |i, a, j, b| {
+            let delta = a.pos - b.pos;
             let dist = delta.length();
-            let min = ri + rj;
+            let min = a.radius + b.radius;
             if dist < min && dist > 1e-4 {
                 let push = (min - dist) * 0.5 * SEPARATION_STIFFNESS;
                 let n = delta / dist;
                 disp[i] += n * push;
                 disp[j] -= n * push;
             }
-        });
-    }
+        },
+    );
 
-    for (idx, &(e, _, _)) in snaps.iter().enumerate() {
+    for (idx, snap) in index.snapshots().iter().enumerate() {
         if disp[idx] != Vec3::ZERO {
-            if let Ok((_, mut t, _, _)) = cells.get_mut(e) {
+            if let Ok((_, mut t, _, _)) = cells.get_mut(snap.entity) {
                 t.translation += disp[idx];
             }
         }

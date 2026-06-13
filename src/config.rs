@@ -107,6 +107,9 @@ pub const MOUTH_COST_COEF: f32 = 0.3;
 // ---------- 충돌 ----------
 /// 셀끼리 겹쳤을 때 밀어내는 강도 (0~1, 프레임당 분리 비율)
 pub const SEPARATION_STIFFNESS: f32 = 0.5;
+/// 성체 최대 반지름 (size=1 일 때의 adult_radius). 공간 격자 셀 크기·이웃 질의
+/// 반경의 기준값으로 쓴다. dna.rs 의 `adult_radius() = 0.4 + 1.2*size` 와 일치해야 한다.
+pub const MAX_BODY_RADIUS: f32 = 1.6;
 
 // ---------- 번식 ----------
 /// 번식 가능 에너지 비율 (용량 대비)

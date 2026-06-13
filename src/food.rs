@@ -8,7 +8,7 @@ use rand::Rng;
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
-use crate::spatial::SpatialGrid;
+use crate::spatial::{living_snapshots, SpatialIndex};
 
 /// 먹을 수 있는 영양분 입자. 강도(hardness) 이상의 깨무는 힘이 있어야 부숴 먹을 수 있고,
 /// 반지름(=Transform 스케일)이 입 크기 이하라야 삼킨다.
@@ -145,41 +145,32 @@ fn eat_food(
     mut commands: Commands,
     mut cells: Query<(Entity, &Transform, &Dna, &mut Cell)>,
     food: Query<(Entity, &Transform, &Food)>,
+    mut index: Local<SpatialIndex>,
 ) {
-    // (엔티티, 입 월드좌표, 입 접촉 반경, 삼킬 최대 반지름, 깨무는 힘)
-    let foragers: Vec<(Entity, Vec3, f32, f32, f32)> = cells
-        .iter()
-        .filter(|(_, _, _, c)| c.alive)
-        .map(|(e, t, dna, c)| {
-            let radius = c.radius(dna);
-            let mouth = t.translation + (t.rotation * dna.mouth_dir()) * radius;
-            (e, mouth, MOUTH_REACH + radius, dna.max_food_radius(), dna.bite_force(radius))
-        })
-        .collect();
-    if foragers.is_empty() {
+    // 입(mouth) 위치를 격자 기준으로 둔 인덱스 — 먹이는 입에 닿아야 섭취된다. Local 버퍼 재사용.
+    index.rebuild(4.0, living_snapshots(cells.iter()), |s| s.mouth_pos);
+    if index.snapshots().is_empty() {
         return;
     }
-    let grid = SpatialGrid::from_positions(4.0, foragers.iter().map(|c| c.1));
 
     let mut eaten: Vec<(Entity, f32, Entity)> = Vec::new();
     for (food_e, food_t, f) in food.iter() {
         let fp = food_t.translation;
         let fr = food_t.scale.x;
-        let mut best: Option<(f32, usize)> = None;
-        grid.for_each_near(fp, fr + MOUTH_REACH + 2.2, |i| {
-            let (_, mouth, reach, max_food_r, bite) = foragers[i];
-            let d = fp.distance(mouth);
+        let mut best: Option<(f32, Entity)> = None;
+        index.for_each_near(fp, fr + MOUTH_REACH + 2.2, |s| {
+            let d = fp.distance(s.mouth_pos);
             // 입 접촉 + 크기 통과 + 힘 통과
-            if d <= fr + reach
-                && fr <= max_food_r
-                && bite >= f.hardness
+            if d <= fr + s.mouth_reach
+                && fr <= s.max_food_radius
+                && s.bite_force >= f.hardness
                 && best.is_none_or(|(bd, _)| d < bd)
             {
-                best = Some((d, i));
+                best = Some((d, s.entity));
             }
         });
-        if let Some((_, i)) = best {
-            eaten.push((foragers[i].0, f.energy * NUTRIENT_EFFICIENCY, food_e));
+        if let Some((_, e)) = best {
+            eaten.push((e, f.energy * NUTRIENT_EFFICIENCY, food_e));
         }
     }
 

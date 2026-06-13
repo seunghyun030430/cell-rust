@@ -8,8 +8,7 @@ use crate::cell::{random_spawn_position, spawn_cell, Cell, CellAssets, MaterialC
 use crate::config::*;
 use crate::dna::Dna;
 use crate::food::{spawn_detritus, Food, FoodAssets};
-use crate::senses::Snapshot;
-use crate::spatial::SpatialGrid;
+use crate::spatial::{living_snapshots, SpatialIndex};
 use crate::stats::SimStats;
 
 enum Interaction {
@@ -20,50 +19,58 @@ enum Interaction {
 }
 
 /// 접촉한 셀 쌍 사이의 포식/기생 처리 (공간 격자로 가속)
-fn eat(time: Res<Time>, mut cells: Query<(Entity, &Transform, &Dna, &mut Cell)>) {
+fn eat(
+    time: Res<Time>,
+    mut cells: Query<(Entity, &Transform, &Dna, &mut Cell)>,
+    mut index: Local<SpatialIndex>,
+) {
     let dt = time.delta_secs().min(MAX_DT);
     if dt <= 0.0 {
         return;
     }
 
-    let snapshots: Vec<Snapshot> = cells
-        .iter()
-        .filter(|(_, _, _, cell)| cell.alive)
-        .map(|(e, t, dna, cell)| Snapshot::capture(e, t, dna, cell))
-        .collect();
-    if snapshots.len() < 2 {
+    index.rebuild(MAX_BODY_RADIUS * 2.2, living_snapshots(cells.iter()), |s| {
+        s.pos
+    });
+    if index.snapshots().len() < 2 {
         return;
     }
-    let max_radius = 1.6;
-    let grid = SpatialGrid::from_positions(max_radius * 2.2, snapshots.iter().map(|s| s.pos));
 
     // 1차 패스: 접촉 쌍에서 발생할 상호작용 수집.
     // 섭취는 **입(특정 부위)이 대상에 닿아야** 일어난다(몸 아무데나 닿는다고 먹지 않음).
     // 입에 닿았고 의지가 켜져 있을 때: 부숴 삼킬 수 있으면 포식, 아니면(빨판) 흡수.
     let mut interactions = Vec::new();
-    for i in 0..snapshots.len() {
-        let a = &snapshots[i];
-        grid.for_each_near(a.pos, a.radius + max_radius + MOUTH_REACH + 0.5, |j| {
-            if j <= i {
-                return;
-            }
-            let b = &snapshots[j];
+    index.for_each_unordered_pair(
+        |a| a.radius + MAX_BODY_RADIUS + MOUTH_REACH + 0.5,
+        |_, a, _, b| {
             if a.attack_intent && a.mouth_touches(b) {
                 if a.can_eat(b) {
-                    interactions.push(Interaction::Predation { eater: a.entity, victim: b.entity });
+                    interactions.push(Interaction::Predation {
+                        eater: a.entity,
+                        victim: b.entity,
+                    });
                 } else if a.can_suck(b) {
-                    interactions.push(Interaction::Suck { parasite: a.entity, host: b.entity });
+                    interactions.push(Interaction::Suck {
+                        parasite: a.entity,
+                        host: b.entity,
+                    });
                 }
             }
             if b.attack_intent && b.mouth_touches(a) {
                 if b.can_eat(a) {
-                    interactions.push(Interaction::Predation { eater: b.entity, victim: a.entity });
+                    interactions.push(Interaction::Predation {
+                        eater: b.entity,
+                        victim: a.entity,
+                    });
                 } else if b.can_suck(a) {
-                    interactions.push(Interaction::Suck { parasite: b.entity, host: a.entity });
+                    interactions.push(Interaction::Suck {
+                        parasite: b.entity,
+                        host: a.entity,
+                    });
                 }
             }
-        });
-    }
+        },
+    );
 
     // 2차 패스: 적용
     for interaction in interactions {
@@ -200,7 +207,16 @@ fn immigration(
     for _ in 0..20 {
         let dna = Dna::random(&mut rng);
         let pos = random_spawn_position(&mut rng);
-        spawn_cell(&mut commands, &mut materials, &mut cache, &assets, dna, pos, 0, 0.7);
+        spawn_cell(
+            &mut commands,
+            &mut materials,
+            &mut cache,
+            &assets,
+            dna,
+            pos,
+            0,
+            0.7,
+        );
     }
 }
 
@@ -208,9 +224,12 @@ pub struct BehaviorPlugin;
 
 impl Plugin for BehaviorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, eat.in_set(SimSet::Life)).add_systems(
-            Update,
-            (reproduce, deaths, immigration).chain().in_set(SimSet::Population),
-        );
+        app.add_systems(Update, eat.in_set(SimSet::Life))
+            .add_systems(
+                Update,
+                (reproduce, deaths, immigration)
+                    .chain()
+                    .in_set(SimSet::Population),
+            );
     }
 }
