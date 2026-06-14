@@ -134,13 +134,10 @@ pub fn spawn_cell(
     let radius = cell.radius(&dna);
     let material = body_material(cache, materials, dna.color());
     let brain = Brain::new(&dna.brain, dna.eyes.len());
-    let teeth = dna.teeth;
-    let mouth_dir = dna.mouth_dir();
-    let mouth_size = dna.mouth.size;
-    let cilia_spec: Vec<(Vec3, Vec3, Vec3, f32)> =
-        dna.cilia.iter().map(|c| (c.pos, c.fwd, c.trans, c.power)).collect();
 
-    let id = commands
+    // 부속기관(이빨/섬모/입)은 스폰 시 붙이지 않는다 — appendage_lod 가 카메라 거리에 따라
+    // 가까운 셀에만 자식 엔티티로 생성/제거한다(원거리 군집의 수만 엔티티 비용 제거).
+    commands
         .spawn((
             cell,
             dna,
@@ -151,13 +148,7 @@ pub fn spawn_cell(
             MeshMaterial3d(material),
             Transform::from_translation(position).with_scale(Vec3::splat(radius)),
         ))
-        .id();
-
-    // 부속기관(이빨/섬모)을 자식 메시로 붙인다. 부모 스케일(=반지름)을 따라 자동으로 커진다.
-    commands.entity(id).with_children(|p| {
-        spawn_appendages(p, assets, teeth, mouth_dir, mouth_size, &cilia_spec);
-    });
-    id
+        .id()
 }
 
 /// 섬모 자식 메시. 헤엄칠 때 base_rot 둘레로 박자에 맞춰 흔들린다.
@@ -235,7 +226,10 @@ fn spawn_appendages(
                 rotation: fwd_rot,
                 scale: Vec3::new(thick, 0.3 + 0.7 * power, thick),
             },
-            Cilium { base_rot: fwd_rot, phase: j as f32 * 0.7 },
+            Cilium {
+                base_rot: fwd_rot,
+                phase: j as f32 * 0.7,
+            },
             lod(),
         ));
         // 횡추진 가닥 (짧다)
@@ -249,7 +243,10 @@ fn spawn_appendages(
                 rotation: trans_rot,
                 scale: Vec3::new(thick * 0.8, 0.18 + 0.4 * power, thick * 0.8),
             },
-            Cilium { base_rot: trans_rot, phase: j as f32 * 0.7 + 1.6 },
+            Cilium {
+                base_rot: trans_rot,
+                phase: j as f32 * 0.7 + 1.6,
+            },
             lod(),
         ));
     }
@@ -275,7 +272,16 @@ fn spawn_initial_population(
     for _ in 0..INITIAL_CELLS {
         let dna = Dna::random(&mut rng);
         let pos = random_spawn_position(&mut rng);
-        spawn_cell(&mut commands, &mut materials, &mut cache, &assets, dna, pos, 0, 0.7);
+        spawn_cell(
+            &mut commands,
+            &mut materials,
+            &mut cache,
+            &assets,
+            dna,
+            pos,
+            0,
+            0.7,
+        );
     }
 }
 
@@ -358,8 +364,8 @@ fn hebbian_learning(mut cells: Query<(&Dna, &mut Brain, &mut Cell)>) {
         if !cell.alive || dna.is_sessile() {
             continue;
         }
-        let reward =
-            ((cell.energy - cell.prev_energy) / cell.capacity.max(1.0) * REWARD_GAIN).clamp(-1.0, 1.0);
+        let reward = ((cell.energy - cell.prev_energy) / cell.capacity.max(1.0) * REWARD_GAIN)
+            .clamp(-1.0, 1.0);
         cell.prev_energy = cell.energy;
         brain.reward_modulate(dna.learn_rate * LEARN_RATE_SCALE, reward);
     }
@@ -374,7 +380,10 @@ fn animate_cilia(
 ) {
     let t = time.elapsed_secs();
     for (parent, cilium, mut transform) in cilia.iter_mut() {
-        let effort = cells.get(parent.parent()).map(|c| c.exertion).unwrap_or(0.0);
+        let effort = cells
+            .get(parent.parent())
+            .map(|c| c.exertion)
+            .unwrap_or(0.0);
         if effort < 0.05 {
             continue; // 멈춰 있으면 섬모도 멈춤
         }
@@ -384,12 +393,70 @@ fn animate_cilia(
     }
 }
 
+/// 부속기관 자식 엔티티가 현재 스폰돼 있는 셀의 표식.
+#[derive(Component)]
+struct HasAppendages;
+
+/// 스폰↔디스폰 히스테리시스 폭(경계에서 매 프레임 churn 방지): 들어오면 LOD_DIST, 나가면 +이 값.
+const APPENDAGE_LOD_HYSTERESIS: f32 = 30.0;
+
+/// 부속기관 엔티티 LOD: 카메라에서 가까운 셀에만 부속(이빨·섬모·입) 자식 엔티티를 둔다.
+/// 멀어지면 통째로 despawn → 원거리 군집에서 수만 자식 엔티티의 트랜스폼 전파·animate·가시성
+/// 비용을 제거한다(렌더만 컬링하던 LOD 를 엔티티 수준으로 확장). 히스테리시스로 churn 방지.
+#[allow(clippy::type_complexity)]
+fn appendage_lod(
+    mut commands: Commands,
+    assets: Res<CellAssets>,
+    camera: Single<&GlobalTransform, With<Camera3d>>,
+    cells: Query<
+        (
+            Entity,
+            &Transform,
+            &Dna,
+            Option<&Children>,
+            Has<HasAppendages>,
+        ),
+        With<Cell>,
+    >,
+) {
+    let cam = camera.translation();
+    let spawn_d2 = APPENDAGE_LOD_DIST * APPENDAGE_LOD_DIST;
+    let despawn_d2 = (APPENDAGE_LOD_DIST + APPENDAGE_LOD_HYSTERESIS).powi(2);
+    for (entity, transform, dna, children, has) in &cells {
+        let d2 = transform.translation.distance_squared(cam);
+        if !has && d2 <= spawn_d2 {
+            let cilia: Vec<(Vec3, Vec3, Vec3, f32)> = dna
+                .cilia
+                .iter()
+                .map(|c| (c.pos, c.fwd, c.trans, c.power))
+                .collect();
+            let (teeth, mouth_dir, mouth_size) = (dna.teeth, dna.mouth_dir(), dna.mouth.size);
+            commands
+                .entity(entity)
+                .insert(HasAppendages)
+                .with_children(|p| {
+                    spawn_appendages(p, &assets, teeth, mouth_dir, mouth_size, &cilia);
+                });
+        } else if has && d2 > despawn_d2 {
+            if let Some(children) = children {
+                for &child in children {
+                    commands.entity(child).despawn();
+                }
+            }
+            commands.entity(entity).remove::<HasAppendages>();
+        }
+    }
+}
+
 pub struct CellPlugin;
 
 impl Plugin for CellPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, (init_assets, spawn_initial_population).chain())
-            .add_systems(Update, (metabolism, hebbian_learning).chain().in_set(SimSet::Life))
-            .add_systems(Update, animate_cilia);
+            .add_systems(
+                Update,
+                (metabolism, hebbian_learning).chain().in_set(SimSet::Life),
+            )
+            .add_systems(Update, (animate_cilia, appendage_lod));
     }
 }
