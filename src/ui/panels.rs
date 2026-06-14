@@ -492,7 +492,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
         .with_children(|p| {
             p.spawn((
                 Text::new(
-                    "LMB click=select, drag=rotate | scroll zoom | WASD move, R/F up/down | SPACE pause | 1-4 speed",
+                    "LMB click=select, drag=rotate | scroll zoom | WASD move, R/F up/down | SPACE pause | 1-4 speed, 0=10x",
                 ),
                 TextFont { font_size: 12.0, ..default() },
                 TextColor(theme::TEXT_DIM),

@@ -107,40 +107,40 @@ fn movement(
 fn collisions(
     mut cells: Query<(Entity, &mut Transform, &Dna, &Cell)>,
     mut index: Local<SpatialIndex>,
-    mut disp: Local<Vec<Vec3>>,
 ) {
     index.rebuild(MAX_BODY_RADIUS * 2.2, living_snapshots(cells.iter()), |s| {
         s.pos
     });
-    let count = index.snapshots().len();
-    if count < 2 {
+    if index.snapshots().len() < 2 {
         return;
     }
-
-    disp.clear();
-    disp.resize(count, Vec3::ZERO);
-    index.for_each_unordered_pair(
-        |a| a.radius + MAX_BODY_RADIUS,
-        |i, a, j, b| {
-            let delta = a.pos - b.pos;
-            let dist = delta.length();
-            let min = a.radius + b.radius;
-            if dist < min && dist > 1e-4 {
-                let push = (min - dist) * 0.5 * SEPARATION_STIFFNESS;
-                let n = delta / dist;
-                disp[i] += n * push;
-                disp[j] -= n * push;
+    // 각 셀이 이웃에게서 받는 분리 변위를 스스로 합산해 자기 위치를 민다 — 셀 간 공유 버퍼가
+    // 없어 완전 병렬. 쌍을 양쪽에서 한 번씩 보지만 0.5 계수라 합은 기존(쌍 1회·양쪽 적용)과 같다.
+    let index = &*index;
+    cells
+        .par_iter_mut()
+        .for_each(|(entity, mut transform, dna, cell)| {
+            if !cell.alive {
+                return;
             }
-        },
-    );
-
-    for (idx, snap) in index.snapshots().iter().enumerate() {
-        if disp[idx] != Vec3::ZERO {
-            if let Ok((_, mut t, _, _)) = cells.get_mut(snap.entity) {
-                t.translation += disp[idx];
+            let pos = transform.translation;
+            let r = cell.radius(dna);
+            let mut push = Vec3::ZERO;
+            index.for_each_near(pos, r + MAX_BODY_RADIUS, |other| {
+                if other.entity == entity {
+                    return;
+                }
+                let delta = pos - other.pos;
+                let dist = delta.length();
+                let min = r + other.radius;
+                if dist < min && dist > 1e-4 {
+                    push += (delta / dist) * ((min - dist) * 0.5 * SEPARATION_STIFFNESS);
+                }
+            });
+            if push != Vec3::ZERO {
+                transform.translation += push;
             }
-        }
-    }
+        });
 }
 
 pub struct PhysicsPlugin;

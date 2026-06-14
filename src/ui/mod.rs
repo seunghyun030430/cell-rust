@@ -55,6 +55,7 @@ fn time_controls(keys: Res<ButtonInput<KeyCode>>, mut vtime: ResMut<Time<Virtual
         (KeyCode::Digit2, 1.0),
         (KeyCode::Digit3, 2.0),
         (KeyCode::Digit4, 4.0),
+        (KeyCode::Digit0, 10.0), // 빨리감기: 실효 속도는 MAX_DT·fps 상한(저fps에선 덜 붙음)
     ] {
         if keys.just_pressed(key) {
             vtime.set_relative_speed(speed);

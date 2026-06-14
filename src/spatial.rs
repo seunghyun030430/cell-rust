@@ -116,8 +116,6 @@ pub struct Snapshot {
     /// 몸 강도(armor)
     pub body_hardness: f32,
     pub sucker: f32,
-    /// 이 셀이 지금 공격할 의지가 있는지 (신경망 결정)
-    pub attack_intent: bool,
 }
 
 impl Snapshot {
@@ -135,7 +133,6 @@ impl Snapshot {
             bite_force: dna.bite_force(radius),
             body_hardness: dna.body_hardness(radius),
             sucker: dna.sucker,
-            attack_intent: cell.attack_intent,
         }
     }
 
@@ -175,12 +172,12 @@ pub fn living_snapshots<'a>(
 #[derive(Default)]
 pub struct SpatialIndex {
     snapshots: Vec<Snapshot>,
-    keys: Vec<Vec3>,
     grid: SpatialGrid,
 }
 
 impl SpatialIndex {
     /// 스냅샷 스트림을 받아(소비) 자기 버퍼를 비우고 다시 채운다 — 기존 할당을 재사용한다.
+    /// `key` 가 각 스냅샷의 격자 기준점을 정한다(몸 `|s| s.pos`, 입 `|s| s.mouth_pos`).
     pub fn rebuild(
         &mut self,
         cell: f32,
@@ -189,14 +186,9 @@ impl SpatialIndex {
     ) {
         self.snapshots.clear();
         self.snapshots.extend(snapshots);
-        self.keys.clear();
-        self.keys.reserve(self.snapshots.len());
-        for s in &self.snapshots {
-            self.keys.push(key(s));
-        }
         self.grid.reset(cell);
-        for (i, &k) in self.keys.iter().enumerate() {
-            self.grid.insert(i, k);
+        for (i, s) in self.snapshots.iter().enumerate() {
+            self.grid.insert(i, key(s));
         }
     }
 
@@ -206,26 +198,9 @@ impl SpatialIndex {
 
     /// `center` 주변 반경 `radius` 안에 들어올 수 있는 스냅샷을 콜백으로 전달.
     /// (격자는 보수적으로 추리므로 콜백 안에서 실제 거리/접촉 검사를 해야 한다)
+    /// 셀마다 이걸로 자기 이웃을 독립 스캔하면 par_iter 로 병렬화할 수 있다.
     pub fn for_each_near(&self, center: Vec3, radius: f32, mut f: impl FnMut(&Snapshot)) {
         self.grid
             .for_each_near(center, radius, |i| f(&self.snapshots[i]));
-    }
-
-    /// 서로 겹칠 수 있는 셀 쌍을 한 번씩(i<j) 전달한다. 충돌·포식의 공통 패턴.
-    /// `query_radius(a)` = a 기준 후보를 모을 반경(보통 `a.radius + 여유`). 콜백은 (i,a,j,b).
-    pub fn for_each_unordered_pair(
-        &self,
-        query_radius: impl Fn(&Snapshot) -> f32,
-        mut f: impl FnMut(usize, &Snapshot, usize, &Snapshot),
-    ) {
-        for i in 0..self.snapshots.len() {
-            let a = &self.snapshots[i];
-            let r = query_radius(a);
-            self.grid.for_each_near(self.keys[i], r, |j| {
-                if j > i {
-                    f(i, a, j, &self.snapshots[j]);
-                }
-            });
-        }
     }
 }

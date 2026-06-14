@@ -8,7 +8,7 @@ use crate::cell::{random_spawn_position, spawn_cell, Cell, CellAssets, MaterialC
 use crate::config::*;
 use crate::dna::Dna;
 use crate::food::{spawn_detritus, Food, FoodAssets};
-use crate::spatial::{living_snapshots, SpatialIndex};
+use crate::spatial::{living_snapshots, Snapshot, SpatialIndex};
 use crate::stats::SimStats;
 
 enum Interaction {
@@ -36,41 +36,38 @@ fn eat(
         return;
     }
 
-    // 1차 패스: 접촉 쌍에서 발생할 상호작용 수집.
+    // 1차 패스(병렬): 각 셀이 "자기 입에 닿는 대상"을 찾아 자기가 거는 상호작용을 모은다.
     // 섭취는 **입(특정 부위)이 대상에 닿아야** 일어난다(몸 아무데나 닿는다고 먹지 않음).
-    // 입에 닿았고 의지가 켜져 있을 때: 부숴 삼킬 수 있으면 포식, 아니면(빨판) 흡수.
-    let mut interactions = Vec::new();
-    index.for_each_unordered_pair(
-        |a| a.radius + MAX_BODY_RADIUS + MOUTH_REACH + 0.5,
-        |_, a, _, b| {
-            if a.attack_intent && a.mouth_touches(b) {
-                if a.can_eat(b) {
-                    interactions.push(Interaction::Predation {
-                        eater: a.entity,
-                        victim: b.entity,
-                    });
-                } else if a.can_suck(b) {
-                    interactions.push(Interaction::Suck {
-                        parasite: a.entity,
-                        host: b.entity,
-                    });
-                }
+    // 스캔은 읽기 전용이라 병렬, 실제 접촉은 드물어 push 때만 짧게 잠근다(경합 거의 없음).
+    // 양 방향(a→b, b→a)은 각 셀이 가해자일 때 따로 처리돼 기존 unordered_pair 와 동치.
+    let index = &*index;
+    let collected = std::sync::Mutex::new(Vec::new());
+    cells.par_iter().for_each(|(entity, transform, dna, cell)| {
+        if !cell.alive || !cell.attack_intent {
+            return;
+        }
+        let a = Snapshot::capture(entity, transform, dna, cell);
+        index.for_each_near(a.pos, a.radius + MAX_BODY_RADIUS + MOUTH_REACH + 0.5, |b| {
+            if b.entity == entity || !a.mouth_touches(b) {
+                return;
             }
-            if b.attack_intent && b.mouth_touches(a) {
-                if b.can_eat(a) {
-                    interactions.push(Interaction::Predation {
-                        eater: b.entity,
-                        victim: a.entity,
-                    });
-                } else if b.can_suck(a) {
-                    interactions.push(Interaction::Suck {
-                        parasite: b.entity,
-                        host: a.entity,
-                    });
+            let it = if a.can_eat(b) {
+                Interaction::Predation {
+                    eater: entity,
+                    victim: b.entity,
                 }
-            }
-        },
-    );
+            } else if a.can_suck(b) {
+                Interaction::Suck {
+                    parasite: entity,
+                    host: b.entity,
+                }
+            } else {
+                return;
+            };
+            collected.lock().unwrap().push(it);
+        });
+    });
+    let interactions = collected.into_inner().unwrap();
 
     // 2차 패스: 적용
     for interaction in interactions {
