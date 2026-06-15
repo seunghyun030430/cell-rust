@@ -16,7 +16,7 @@ mod theme;
 
 use bevy::prelude::*;
 
-use crate::config::{MAX_TURBO, SimSet, Turbo};
+use crate::schedule::{MAX_TURBO, SimSet, Turbo};
 
 use actions::{cell_actions, update_action_bar};
 use bars::update_bars;

@@ -6,6 +6,7 @@ use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
 use crate::physics::Velocity;
+use crate::schedule::Turbo;
 use crate::stats::SimStats;
 
 use super::Selection;
@@ -462,7 +463,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
 /// 좌측 통계 패널(숫자) 갱신
 pub(super) fn update_stats_text(
     stats: Res<SimStats>,
-    turbo: Res<crate::config::Turbo>,
+    turbo: Res<Turbo>,
     mut text: Single<&mut Text, With<StatsText>>,
 ) {
     let speed = if turbo.0 == 0 {

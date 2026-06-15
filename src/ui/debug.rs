@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
+use crate::environment::light_at;
 use crate::spatial::Snapshot;
 
 use super::Selection;

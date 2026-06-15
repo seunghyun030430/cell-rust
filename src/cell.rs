@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use crate::brain::Brain;
 use crate::config::*;
 use crate::dna::Dna;
+use crate::environment::{light_at, temperature_at};
+use crate::schedule::{SimSet, SimStep};
 
 /// 셀의 내부 상태
 #[derive(Component)]
@@ -43,7 +45,7 @@ impl Cell {
         Self {
             energy,
             capacity,
-            growth: 0.45,
+            growth: GROWTH_JUVENILE,
             age: 0.0,
             generation,
             alive: true,
@@ -64,7 +66,7 @@ impl Cell {
     }
 
     pub fn is_mature(&self) -> bool {
-        self.growth >= 0.9
+        self.growth >= ADULT_GROWTH_THRESHOLD
     }
 
     /// 번식 가능 조건
@@ -361,20 +363,20 @@ fn metabolism(time: Res<Time>, mut cells: Query<(&Transform, &Dna, &mut Cell)>) 
         // 지출: (형질 유지비 + 부피 기초대사) × 온도 대사율 + 온도 스트레스 + 유영 비용.
         // 기초대사는 질량(∝ radius³)에 비례 — 채광은 r²로 늘지만 수요는 r³로 늘어,
         // 큰 몸은 빛만으로 못 산다(표면적 vs 부피 법칙) → 포식·섭취로 내몰린다.
-        let temp_metabolism = 0.4 + 0.8 * temp; // 따뜻할수록 대사 빠름
-        let temp_stress = (temp - dna.preferred_temp).abs() * 0.8;
+        let temp_metabolism = TEMP_METABOLISM_BASE + TEMP_METABOLISM_RANGE * temp; // 따뜻할수록 대사 빠름
+        let temp_stress = (temp - dna.preferred_temp).abs() * TEMP_STRESS_COEF;
         let basal = BODY_BASAL_COST * radius * radius * radius;
         // 유영 비용은 섬모 총 출력에 비례 (출력이 셀수록 에너지 소모↑)
-        let swim_cost = cell.exertion * (0.3 + dna.size) * 0.6;
-        let grow_cost = if cell.growth < 1.0 { 0.25 } else { 0.0 };
+        let swim_cost = cell.exertion * (SWIM_COST_SIZE_BASE + dna.size) * SWIM_COST_COEF;
+        let grow_cost = if cell.growth < 1.0 { GROW_COST } else { 0.0 };
         let expense =
             (dna.maintenance() + basal) * temp_metabolism + temp_stress + swim_cost + grow_cost;
 
         cell.energy = (cell.energy + (income - expense) * dt).min(cell.capacity);
 
         // 성장: 에너지가 넉넉할 때만
-        if cell.growth < 1.0 && cell.energy_ratio() > 0.5 {
-            cell.growth = (cell.growth + 0.03 * dt).min(1.0);
+        if cell.growth < 1.0 && cell.energy_ratio() > GROWTH_ENERGY_THRESHOLD {
+            cell.growth = (cell.growth + GROWTH_RATE * dt).min(1.0);
         }
 
         cell.age += dt;

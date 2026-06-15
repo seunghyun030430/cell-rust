@@ -1,8 +1,5 @@
-//! 시뮬레이션 전역 상수와 시스템 실행 순서 정의.
-//! 밸런스 조정은 대부분 이 파일에서 가능하다.
-
-use bevy::ecs::schedule::ScheduleLabel;
-use bevy::prelude::*;
+//! 시뮬레이션 전역 **밸런스 상수**. 튜닝은 대부분 이 파일에서 한다.
+//! (실행 스케줄·빨리감기는 [`crate::schedule`], 환경 모델 함수는 [`crate::environment`] 로 분리)
 
 // ---------- 월드 (바다) ----------
 /// 바다 가로 반폭 (x: -HALF_X ~ +HALF_X)
@@ -126,9 +123,9 @@ pub const MOUTH_REMOVE_CHANCE: f32 = 0.04;
 // ---------- 충돌 ----------
 /// 셀끼리 겹쳤을 때 밀어내는 강도 (0~1, 프레임당 분리 비율)
 pub const SEPARATION_STIFFNESS: f32 = 0.5;
-/// 성체 최대 반지름 (size=1 일 때의 adult_radius). 공간 격자 셀 크기·이웃 질의
-/// 반경의 기준값으로 쓴다. dna.rs 의 `adult_radius() = 0.4 + 1.2*size` 와 일치해야 한다.
-pub const MAX_BODY_RADIUS: f32 = 1.6;
+/// 성체 최대 반지름 (size=1 일 때의 adult_radius). 공간 격자 셀 크기·이웃 질의 반경의 기준값.
+/// adult_radius() 와 **같은 상수로 정의** — 따로 맞출 필요 없다(예전엔 1.6 하드코딩이라 어긋날 위험).
+pub const MAX_BODY_RADIUS: f32 = BODY_RADIUS_BASE + BODY_RADIUS_PER_SIZE;
 
 // ---------- 번식 ----------
 /// 번식 가능 에너지 비율 (용량 대비)
@@ -181,51 +178,77 @@ pub const TOUCH_RANGE: f32 = 4.0;
 /// O(밀도)→O(상수)로 묶어, 개체수가 늘어도 프레임이 급락하지 않게 한다(가까운 이웃 우선, 근사).
 pub const SENSE_MAX_NEIGHBORS: usize = 48;
 
-/// 깊이 y(음수)에서의 광량 (0~1)
-pub fn light_at(y: f32) -> f32 {
-    (y * LIGHT_FALLOFF).exp().clamp(0.0, 1.0)
-}
+// (light_at·temperature_at → environment.rs, SimSet·SimStep·Turbo·SIM_DT·MAX_TURBO → schedule.rs)
 
-/// 깊이 y(음수)에서의 수온 (정규화 0~1)
-pub fn temperature_at(y: f32) -> f32 {
-    let t = (-y / DEPTH).clamp(0.0, 1.0);
-    TEMP_SURFACE + (TEMP_BOTTOM - TEMP_SURFACE) * t
-}
+// ======== 형질 → 역학 계수 (이전엔 dna/cell/physics 에 하드코딩되어 있던 밸런스 다이얼) ========
 
-/// 매 프레임 시뮬레이션 시스템 실행 순서
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub enum SimSet {
-    /// 감각 수집 + 신경망 사고
-    Sense,
-    /// 힘 적용 + 이동
-    Move,
-    /// 대사, 성장, 포식, 기생
-    Life,
-    /// 번식, 유입, 사망 처리
-    Population,
-    /// 통계 집계 + UI 갱신
-    Ui,
-}
+// ---------- 체형·크기 (dna) ----------
+/// 성체 반지름 = BASE + PER_SIZE × size. (MAX_BODY_RADIUS 가 이 둘의 합으로 정의됨)
+pub const BODY_RADIUS_BASE: f32 = 0.4;
+pub const BODY_RADIUS_PER_SIZE: f32 = 1.2;
+/// 에너지 용량 = BASE + PER_SIZE × size.
+pub const ENERGY_CAP_BASE: f32 = 40.0;
+pub const ENERGY_CAP_PER_SIZE: f32 = 160.0;
+// 체형 형태소(body_axes_unit): 부피보존 타원체의 축 변형 세기. 클수록 형태가 극단적.
+/// elongation 이 X·Y축을 좁힘: (1 − 이값×e)
+pub const SHAPE_ELONG_NARROW: f32 = 0.4;
+/// flatness 가 X·Z축을 넓힘: (1 + 이값×f)
+pub const SHAPE_FLAT_WIDEN: f32 = 0.5;
+/// flatness 가 Y축을 누름: (1 − 이값×f)
+pub const SHAPE_FLAT_FLATTEN: f32 = 0.8;
+/// elongation 이 Z축을 늘임: (1 + 이값×e)
+pub const SHAPE_ELONG_STRETCH: f32 = 2.5;
 
-// ---------- 빨리감기 (서브스텝) ----------
-/// 한 시뮬레이션 틱의 고정 진행 시간(초). 프레임률과 무관한 결정론적 틱.
-/// (1/60 ≈ 0.0167 < MAX_DT 라 기존 `.min(MAX_DT)` 클램프는 무영향)
-pub const SIM_DT: f32 = 1.0 / 60.0;
-/// 최대 배속 = 렌더 프레임당 시뮬레이션 틱 수 상한.
-pub const MAX_TURBO: u32 = 500;
+// ---------- 형질 유지비 계수 (dna.maintenance, 에너지/초) ----------
+// 조직마다 유지 비용이 있어 "형질이 많다고 무조건 이득"이 아니게 한다.
+pub const MAINT_BASE: f32 = 0.2; // 기본 생존 유지
+pub const MAINT_SIZE: f32 = 0.2; // 소형 조직 잔여분(부피 기초대사는 BODY_BASAL_COST 로 별도)
+pub const MAINT_TEETH: f32 = 0.6; // 이빨 조직
+pub const MAINT_VISION: f32 = 0.22; // 눈 조직 (시력 합)
+pub const MAINT_SMELL: f32 = 0.2; // 후각 조직
+pub const MAINT_TOUCH: f32 = 0.1; // 촉각 조직
+pub const MAINT_SPEED: f32 = 0.3; // 유영 근력 조직
+pub const MAINT_CILIA: f32 = 0.3; // 섬모 조직 (파워 합)
+pub const MAINT_PHOTO: f32 = 0.15; // 엽록 조직 (공짜가 아니게)
 
-/// 빨리감기 배속 = 렌더 프레임당 시뮬레이션 틱 수. 0이면 일시정지.
-/// 렌더는 프레임당 1회뿐이라, 높일수록 렌더 1회에 더 많은 진화를 압축한다(렌더 비용 분할상환).
-#[derive(Resource)]
-pub struct Turbo(pub u32);
+// ---------- 역할 분류 임계 (dna.role, 통계·UI) ----------
+pub const ROLE_PREDATOR_TEETH: f32 = 0.3; // 이빨 > 이값 → 포식자
+pub const ROLE_PRODUCER_PHOTO: f32 = 0.35; // (포식자 아니고) 광합성 > 이값 → 생산자
 
-impl Default for Turbo {
-    fn default() -> Self {
-        Self(1)
-    }
-}
+// ---------- 대사·성장 (cell.metabolism) ----------
+/// 온도 대사율 = BASE + RANGE × 수온(0~1). 따뜻할수록 대사(지출)가 빠르다.
+pub const TEMP_METABOLISM_BASE: f32 = 0.4;
+pub const TEMP_METABOLISM_RANGE: f32 = 0.8;
+/// 선호 수온에서 벗어난 정도 × 이값 = 온도 스트레스 지출.
+pub const TEMP_STRESS_COEF: f32 = 0.8;
+/// 유영 비용 = exertion × (SIZE_BASE + size) × COEF. 출력이 셀수록·몸이 클수록 비싸다.
+pub const SWIM_COST_SIZE_BASE: f32 = 0.3;
+pub const SWIM_COST_COEF: f32 = 0.6;
+/// 성장 중(growth<1)에 추가로 드는 지출.
+pub const GROW_COST: f32 = 0.25;
+/// 갓 태어난 유체의 초기 성장 지수(0~1). 1.0 이면 성체.
+pub const GROWTH_JUVENILE: f32 = 0.45;
+/// 초당 성장 속도(에너지가 넉넉할 때).
+pub const GROWTH_RATE: f32 = 0.03;
+/// 성장하려면 필요한 최소 에너지 비율.
+pub const GROWTH_ENERGY_THRESHOLD: f32 = 0.5;
+/// 이 성장 지수 이상이면 성체(번식 가능 기준 중 하나).
+pub const ADULT_GROWTH_THRESHOLD: f32 = 0.9;
 
-/// 시뮬레이션 틱 스케줄. `Update`와 분리돼 드라이버가 프레임당 `Turbo`회 실행한다.
-/// Sense→Move→Life→Population 이 여기 들어가고, Ui·렌더·카메라·애니메이션은 `Update`에 남는다.
-#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SimStep;
+// ---------- 유영·부력·항력·회전 (physics.movement) ----------
+/// 체밀도 = BASE + RANGE × density. 1.0(물)보다 작으면 떠오르고 크면 가라앉는다.
+pub const BODY_DENSITY_BASE: f32 = 0.975;
+pub const BODY_DENSITY_RANGE: f32 = 0.09;
+/// 부력 가속 배율(밀도차 × 중력 × 이값).
+pub const BUOYANCY_SCALE: f32 = 1.2;
+/// 유영 근력 = BASE + SPEED × dna.speed. 직선 추진·회전 토크에 공통으로 곱해진다.
+pub const SWIM_FORCE_BASE: f32 = 1.5;
+pub const SWIM_FORCE_SPEED: f32 = 6.0;
+/// 직선 추진 둔화 분모(SWIM_SIZE_DAMP + radius) — 몸이 클수록 둔하다.
+pub const SWIM_SIZE_DAMP: f32 = 0.4;
+/// 방향성 항력 배율 클램프(초유선형 폭주 방지 / 한 프레임 과감쇠 방지).
+pub const DRAG_FACTOR_MIN: f32 = 0.2;
+pub const DRAG_FACTOR_MAX: f32 = 4.0;
+/// 회전 관성모멘트 = radius² × (BASE + size), 하한 MIN.
+pub const ROT_INERTIA_SIZE_BASE: f32 = 0.6;
+pub const ROT_INERTIA_MIN: f32 = 0.05;

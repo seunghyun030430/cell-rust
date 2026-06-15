@@ -126,6 +126,6 @@ pub struct StatsPlugin;
 impl Plugin for StatsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SimStats>()
-            .add_systems(Update, (collect_stats, track_fps, log_ecosystem).in_set(crate::config::SimSet::Ui));
+            .add_systems(Update, (collect_stats, track_fps, log_ecosystem).in_set(crate::schedule::SimSet::Ui));
     }
 }

@@ -4,6 +4,7 @@ use crate::brain::MAX_EYES;
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
+use crate::environment::{light_at, temperature_at};
 use crate::physics::Velocity;
 use crate::stats::SimStats;
 

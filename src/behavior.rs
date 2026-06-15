@@ -7,6 +7,7 @@ use rand::Rng;
 use crate::cell::{random_spawn_position, spawn_cell, Cell, CellAssets, MaterialCache};
 use crate::config::*;
 use crate::dna::Dna;
+use crate::schedule::{SimSet, SimStep};
 use crate::food::{spawn_detritus, Food, FoodAssets};
 use crate::spatial::{living_snapshots, Snapshot, SpatialIndex};
 use crate::stats::SimStats;

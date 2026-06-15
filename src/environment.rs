@@ -4,6 +4,17 @@ use bevy::prelude::*;
 
 use crate::config::*;
 
+/// 깊이 y(음수)에서의 광량 (0~1). 수면=1.0, 깊어질수록 지수 감쇠.
+pub fn light_at(y: f32) -> f32 {
+    (y * LIGHT_FALLOFF).exp().clamp(0.0, 1.0)
+}
+
+/// 깊이 y(음수)에서의 수온 (정규화 0~1). 수면=따뜻, 해저=차갑.
+pub fn temperature_at(y: f32) -> f32 {
+    let t = (-y / DEPTH).clamp(0.0, 1.0);
+    TEMP_SURFACE + (TEMP_BOTTOM - TEMP_SURFACE) * t
+}
+
 fn setup_environment(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,

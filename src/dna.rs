@@ -238,7 +238,7 @@ impl Dna {
 
     /// 성체 반지름 (월드 단위)
     pub fn adult_radius(&self) -> f32 {
-        0.4 + 1.2 * self.size
+        BODY_RADIUS_BASE + BODY_RADIUS_PER_SIZE * self.size
     }
 
     /// 체형 축 배율 (부피 보존, 세 축의 곱 = 1). 구형이 (1,1,1).
@@ -246,9 +246,9 @@ impl Dna {
     /// 곱을 1로 정규화하므로 부피(∝ radius³)는 형태와 무관하게 보존된다 — 용량·기초대사 불변.
     pub fn body_axes_unit(&self) -> Vec3 {
         let (e, f) = (self.elongation, self.flatness);
-        let ax = (1.0 - 0.4 * e) * (1.0 + 0.5 * f);
-        let ay = (1.0 - 0.4 * e) * (1.0 - 0.8 * f);
-        let az = (1.0 + 2.5 * e) * (1.0 + 0.5 * f);
+        let ax = (1.0 - SHAPE_ELONG_NARROW * e) * (1.0 + SHAPE_FLAT_WIDEN * f);
+        let ay = (1.0 - SHAPE_ELONG_NARROW * e) * (1.0 - SHAPE_FLAT_FLATTEN * f);
+        let az = (1.0 + SHAPE_ELONG_STRETCH * e) * (1.0 + SHAPE_FLAT_WIDEN * f);
         let g = (ax * ay * az).cbrt().max(1e-4);
         Vec3::new(ax / g, ay / g, az / g)
     }
@@ -264,7 +264,7 @@ impl Dna {
 
     /// 에너지 최대 용량
     pub fn energy_capacity(&self) -> f32 {
-        40.0 + 160.0 * self.size
+        ENERGY_CAP_BASE + ENERGY_CAP_PER_SIZE * self.size
     }
 
     /// 깨무는 힘 — 이 값 이상의 강도를 가진 몸·무기물을 부순다 (큰 입·이빨일수록 강함)
@@ -302,16 +302,16 @@ impl Dna {
     pub fn maintenance(&self) -> f32 {
         // 몸 크기 비용은 대부분 부피 기초대사(BODY_BASAL_COST·r³, metabolism)로 옮겼다.
         // 여기 선형항은 소형 조직 유지의 잔여분만 둔다(이중계상 방지).
-        0.2 + 0.2 * self.size
-            + 0.6 * self.teeth
+        MAINT_BASE + MAINT_SIZE * self.size
+            + MAINT_TEETH * self.teeth
             + HARDNESS_COST_COEF * self.hardness // 강도(armor) 조직
             + MOUTH_COST_COEF * self.mouth_size() // 입 조직(없으면 0)
-            + 0.22 * self.vision_acuity()      // 눈 조직
-            + 0.2 * self.smell
-            + 0.1 * self.touch
-            + 0.3 * self.speed
-            + 0.3 * self.cilia_power() // 섬모 조직
-            + 0.15 * self.photosynthesis // 엽록 조직 유지비(공짜가 아니게)
+            + MAINT_VISION * self.vision_acuity() // 눈 조직
+            + MAINT_SMELL * self.smell
+            + MAINT_TOUCH * self.touch
+            + MAINT_SPEED * self.speed
+            + MAINT_CILIA * self.cilia_power() // 섬모 조직
+            + MAINT_PHOTO * self.photosynthesis // 엽록 조직 유지비(공짜가 아니게)
             + NEURAL_COST_PER_WEIGHT * self.brain.weight_count() as f32 // 신경 조직(W1+W2)
             + LEARN_COST_COEF * self.learn_rate // 가소성(학습) 비용
     }
@@ -339,9 +339,9 @@ impl Dna {
 
     /// 통계/UI용 생태 역할 분류 (형질에서 파생)
     pub fn role(&self) -> Role {
-        if self.teeth > 0.3 {
+        if self.teeth > ROLE_PREDATOR_TEETH {
             Role::Predator
-        } else if self.photosynthesis > 0.35 {
+        } else if self.photosynthesis > ROLE_PRODUCER_PHOTO {
             Role::Producer
         } else {
             Role::Drifter

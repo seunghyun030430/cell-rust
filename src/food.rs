@@ -8,6 +8,7 @@ use rand::Rng;
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
+use crate::schedule::{SimSet, SimStep};
 use crate::spatial::{living_snapshots, SpatialIndex};
 
 /// 먹을 수 있는 영양분 입자. 강도(hardness) 이상의 깨무는 힘이 있어야 부숴 먹을 수 있고,

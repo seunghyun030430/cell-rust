@@ -10,7 +10,9 @@ use crate::brain::{
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
+use crate::environment::{light_at, temperature_at};
 use crate::physics::{AngularVelocity, Velocity};
+use crate::schedule::{SimSet, SimStep};
 use crate::spatial::{living_snapshots, Snapshot, SpatialIndex};
 
 /// 거리→근접도 (0~1, 가까울수록 1). 사거리 밖이면 0.

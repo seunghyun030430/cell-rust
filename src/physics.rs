@@ -6,6 +6,7 @@ use crate::brain::Brain;
 use crate::cell::Cell;
 use crate::config::*;
 use crate::dna::Dna;
+use crate::schedule::{SimSet, SimStep};
 use crate::spatial::{living_snapshots, SpatialIndex};
 
 #[derive(Component, Default)]
@@ -35,8 +36,8 @@ fn movement(
         let radius = cell.radius(dna);
 
         // 중력 vs 부력
-        let body_density = 0.975 + 0.09 * dna.density;
-        let buoyancy_accel = (1.0 - body_density) * GRAVITY * 1.2;
+        let body_density = BODY_DENSITY_BASE + BODY_DENSITY_RANGE * dna.density;
+        let buoyancy_accel = (1.0 - body_density) * GRAVITY * BUOYANCY_SCALE;
 
         // 섬모 추진: 섬모마다 뇌 출력 2개(전방추진/횡추진)로 fwd·trans 두 방향을 섞어 민다.
         // 힘 = power×(전방활성×fwd + 횡활성×trans), 토크 = pos × 힘.
@@ -59,8 +60,9 @@ fn movement(
 
         // 직선: 몸-국소 합력을 월드로. 근력(speed)=전역 효율, 몸집↑일수록 둔함.
         let swim_accel =
-            (transform.rotation * force) * (1.5 + 6.0 * dna.speed) * SWIM_THRUST_SCALE
-                / (0.4 + radius);
+            (transform.rotation * force) * (SWIM_FORCE_BASE + SWIM_FORCE_SPEED * dna.speed)
+                * SWIM_THRUST_SCALE
+                / (SWIM_SIZE_DAMP + radius);
         let accel = swim_accel + Vec3::Y * buoyancy_accel;
         velocity.0 += accel * dt;
 
@@ -73,15 +75,16 @@ fn movement(
             let d = (transform.rotation.conjugate() * (velocity.0 / speed)).abs();
             ((a.y * a.z * d.x).powi(2) + (a.x * a.z * d.y).powi(2) + (a.x * a.y * d.z).powi(2))
                 .sqrt()
-                .clamp(0.2, 4.0) // 하한: 초유선형 폭주 방지 / 상한: 한 프레임 과감쇠 방지
+                .clamp(DRAG_FACTOR_MIN, DRAG_FACTOR_MAX) // 하한: 초유선형 폭주 방지 / 상한: 과감쇠 방지
         } else {
             1.0
         };
         velocity.0 *= (1.0 - DRAG * drag_factor * dt).max(0.0);
 
         // 회전: 합토크 → 각가속도(관성모멘트 ∝ 크기), 물 항력으로 감쇠, 상한 클램프
-        let inertia = (radius * radius * (0.6 + dna.size)).max(0.05);
-        let ang_accel = (transform.rotation * torque) * (1.5 + 6.0 * dna.speed) / inertia;
+        let inertia = (radius * radius * (ROT_INERTIA_SIZE_BASE + dna.size)).max(ROT_INERTIA_MIN);
+        let ang_accel =
+            (transform.rotation * torque) * (SWIM_FORCE_BASE + SWIM_FORCE_SPEED * dna.speed) / inertia;
         angvel.0 += ang_accel * dt;
         angvel.0 *= (1.0 - ANG_DRAG * dt).max(0.0);
         if angvel.0.length() > MAX_ANGVEL {
