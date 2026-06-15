@@ -35,7 +35,6 @@ pub(super) const CHANNELS: &[Channel] = &[
     Channel { label: "pop", rgb: [0.92, 0.96, 1.0], unit: false, value: |s| s.population as f32 },
     Channel { label: "prod", rgb: [0.35, 0.85, 0.45], unit: false, value: |s| s.producers as f32 },
     Channel { label: "pred", rgb: [0.95, 0.40, 0.35], unit: false, value: |s| s.predators as f32 },
-    Channel { label: "para", rgb: [0.80, 0.45, 0.95], unit: false, value: |s| s.parasites as f32 },
     Channel { label: "drift", rgb: [0.50, 0.70, 0.95], unit: false, value: |s| s.drifters as f32 },
     // 학습 능력의 진화: 세대가 지나며 평균 learn_rate 가 오르면 "학습형"이 선택되는 것
     Channel { label: "learn", rgb: [1.0, 0.82, 0.30], unit: true, value: |s| s.avg_learn_rate },

@@ -93,7 +93,7 @@ pub(super) fn draw_vision_debug(
         if !seen && !smelled {
             continue;
         }
-        let color = if me.can_eat(&other) || me.can_suck(&other) {
+        let color = if me.can_eat(&other) {
             Color::srgba(0.3, 1.0, 0.4, if seen { 0.8 } else { 0.3 }) // 먹이=초록
         } else if other.can_eat(&me) {
             Color::srgba(1.0, 0.3, 0.3, if seen { 0.8 } else { 0.3 }) // 천적=빨강

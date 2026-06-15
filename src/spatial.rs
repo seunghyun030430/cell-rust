@@ -96,6 +96,42 @@ impl SpatialGrid {
             }
         }
     }
+
+    /// `for_each_near` 의 상한 버전: **중심 버킷에서 바깥 링으로** 훑다가 누적 `max` 개를 보면 멈춘다.
+    /// 고밀도 군집에서 셀당 비용을 O(max)로 묶어, 큰 반경 감각을 O(n·max)=O(n)으로 만든다.
+    /// 가까운 이웃부터 보므로 가장 가까운 대상은 거의 항상 포함된다(지각 한계 근사).
+    pub fn for_each_near_capped(
+        &self,
+        pos: Vec3,
+        radius: f32,
+        max: usize,
+        mut f: impl FnMut(usize),
+    ) {
+        let r = (radius / self.cell).ceil() as i32;
+        let k = self.key(pos);
+        let mut count = 0usize;
+        for ring in 0..=r {
+            for dx in -ring..=ring {
+                for dy in -ring..=ring {
+                    for dz in -ring..=ring {
+                        // 이번 링(체비셰프 거리 = ring)의 껍질 버킷만 — 가까운 순서 보장
+                        if dx.abs().max(dy.abs()).max(dz.abs()) != ring {
+                            continue;
+                        }
+                        if let Some(&b) = self.map.get(&(k + IVec3::new(dx, dy, dz))) {
+                            for &i in &self.buckets[b as usize] {
+                                f(i as usize);
+                                count += 1;
+                                if count >= max {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// 상호작용 판정에 필요한 다른 셀의 요약 정보 (입 위치·크기, 깨무는 힘, 몸 강도).
@@ -115,8 +151,7 @@ pub struct Snapshot {
     pub bite_force: f32,
     /// 몸 강도(armor)
     pub body_hardness: f32,
-    pub sucker: f32,
-    /// 형질 색(R=이빨, G=광합성, B=빨판) — 눈이 이 색을 보고 적/먹이를 판단한다
+    /// 형질 색(R=이빨, G=광합성, B=강도) — 눈이 이 색을 보고 적/먹이를 판단한다
     pub color: Vec3,
 }
 
@@ -134,20 +169,14 @@ impl Snapshot {
             max_food_radius: dna.max_food_radius(),
             bite_force: dna.bite_force(radius),
             body_hardness: dna.body_hardness(radius),
-            sucker: dna.sucker,
             color: dna.color_rgb(),
         }
     }
 
     /// 부숴 삼킬 수 있나(포식): 입 크기 ≥ 먹이, 깨무는 힘 ≥ 먹이 강도.
-    /// 접촉(입에 닿았는지)은 별도(mouth_touches) — 감각 단계에선 "닿으면 먹을 수 있나"만 본다.
+    /// (입이 없으면 max_food_radius=0 이라 자동으로 false)
     pub fn can_eat(&self, prey: &Snapshot) -> bool {
         prey.radius <= self.max_food_radius && self.bite_force >= prey.body_hardness
-    }
-
-    /// 빨판으로 흡수 가능(기생): 빨판이 있고, 부숴 삼킬 수 없는(너무 단단/큰) 상대.
-    pub fn can_suck(&self, host: &Snapshot) -> bool {
-        self.sucker >= 0.25 && !self.can_eat(host)
     }
 
     /// 내 입이 대상에 닿았나 (입 지점 기준 — 몸 아무데나가 아님)
@@ -205,5 +234,17 @@ impl SpatialIndex {
     pub fn for_each_near(&self, center: Vec3, radius: f32, mut f: impl FnMut(&Snapshot)) {
         self.grid
             .for_each_near(center, radius, |i| f(&self.snapshots[i]));
+    }
+
+    /// 가까운 이웃 최대 `max` 개만 콜백 — 고밀도 군집에서 셀당 비용을 묶는다(감각 전용).
+    pub fn for_each_near_capped(
+        &self,
+        center: Vec3,
+        radius: f32,
+        max: usize,
+        mut f: impl FnMut(&Snapshot),
+    ) {
+        self.grid
+            .for_each_near_capped(center, radius, max, |i| f(&self.snapshots[i]));
     }
 }

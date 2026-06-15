@@ -11,24 +11,8 @@ use crate::food::{spawn_detritus, Food, FoodAssets};
 use crate::spatial::{living_snapshots, Snapshot, SpatialIndex};
 use crate::stats::SimStats;
 
-enum Interaction {
-    /// 잡아먹기: 피식자는 죽고 에너지가 이전됨
-    Predation { eater: Entity, victim: Entity },
-    /// 빨판으로 에너지 흡수 (숙주는 즉사하지 않음)
-    Suck { parasite: Entity, host: Entity },
-}
-
-/// 접촉한 셀 쌍 사이의 포식/기생 처리 (공간 격자로 가속)
-fn eat(
-    time: Res<Time>,
-    mut cells: Query<(Entity, &Transform, &Dna, &mut Cell)>,
-    mut index: Local<SpatialIndex>,
-) {
-    let dt = time.delta_secs().min(MAX_DT);
-    if dt <= 0.0 {
-        return;
-    }
-
+/// 접촉한 셀 쌍 사이의 포식 처리 (공간 격자로 가속). 기생은 없다 — 입에 닿고 부술 수 있으면 먹는다.
+fn eat(mut cells: Query<(Entity, &Transform, &Dna, &mut Cell)>, mut index: Local<SpatialIndex>) {
     index.rebuild(MAX_BODY_RADIUS * 2.2, living_snapshots(cells.iter()), |s| {
         s.pos
     });
@@ -48,59 +32,29 @@ fn eat(
         }
         let a = Snapshot::capture(entity, transform, dna, cell);
         index.for_each_near(a.pos, a.radius + MAX_BODY_RADIUS + MOUTH_REACH + 0.5, |b| {
-            if b.entity == entity || !a.mouth_touches(b) {
-                return;
+            if b.entity == entity || !a.mouth_touches(b) || !a.can_eat(b) {
+                return; // 입이 닿고, 부술 수 있어야(이빨힘 ≥ 강도, 크기 통과) 먹는다
             }
-            let it = if a.can_eat(b) {
-                Interaction::Predation {
-                    eater: entity,
-                    victim: b.entity,
-                }
-            } else if a.can_suck(b) {
-                Interaction::Suck {
-                    parasite: entity,
-                    host: b.entity,
-                }
-            } else {
-                return;
-            };
-            collected.lock().unwrap().push(it);
+            collected.lock().unwrap().push((entity, b.entity));
         });
     });
     let interactions = collected.into_inner().unwrap();
 
     // 2차 패스: 적용
-    for interaction in interactions {
-        match interaction {
-            Interaction::Predation { eater, victim } => {
-                let Ok([(_, _, _, mut e_cell), (_, _, v_dna, mut v_cell)]) =
-                    cells.get_many_mut([eater, victim])
-                else {
-                    continue;
-                };
-                if !e_cell.alive || !v_cell.alive {
-                    continue; // 같은 프레임에 이미 먹혔으면 무시
-                }
-                let v_radius = v_cell.radius(v_dna);
-                let meat = v_cell.energy * EAT_EFFICIENCY + MEAT_VALUE * v_radius * v_radius;
-                v_cell.alive = false;
-                v_cell.energy = 0.0;
-                e_cell.energy = (e_cell.energy + meat).min(e_cell.capacity);
-            }
-            Interaction::Suck { parasite, host } => {
-                let Ok([(_, _, p_dna, mut p_cell), (_, _, _, mut h_cell)]) =
-                    cells.get_many_mut([parasite, host])
-                else {
-                    continue;
-                };
-                if !p_cell.alive || !h_cell.alive {
-                    continue;
-                }
-                let drain = (SUCK_RATE * p_dna.sucker * dt).min(h_cell.energy);
-                h_cell.energy -= drain;
-                p_cell.energy = (p_cell.energy + drain * SUCK_EFFICIENCY).min(p_cell.capacity);
-            }
+    for (eater, victim) in interactions {
+        let Ok([(_, _, _, mut e_cell), (_, _, v_dna, mut v_cell)]) =
+            cells.get_many_mut([eater, victim])
+        else {
+            continue;
+        };
+        if !e_cell.alive || !v_cell.alive {
+            continue; // 같은 프레임에 이미 먹혔으면 무시
         }
+        let v_radius = v_cell.radius(v_dna);
+        let meat = v_cell.energy * EAT_EFFICIENCY + MEAT_VALUE * v_radius * v_radius;
+        v_cell.alive = false;
+        v_cell.energy = 0.0;
+        e_cell.energy = (e_cell.energy + meat).min(e_cell.capacity);
     }
 }
 

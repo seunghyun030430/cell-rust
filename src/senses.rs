@@ -87,7 +87,9 @@ fn sense_and_think(
             let mut smell_dist = f32::INFINITY;
             let mut touch_dist = f32::INFINITY;
 
-            index.for_each_near(me.pos, scan_r, |other| {
+            // 지각 한계: 가까운 이웃 최대 SENSE_MAX_NEIGHBORS 개만 본다 — 고밀도에서 감각이
+            // O(밀도)로 폭증하는 걸 막아 개체수가 늘어도 프레임이 버틴다(가장 가까운 대상은 거의 포함).
+            index.for_each_near_capped(me.pos, scan_r, SENSE_MAX_NEIGHBORS, |other| {
                 if other.entity == entity {
                     return;
                 }

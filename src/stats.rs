@@ -18,7 +18,6 @@ pub struct SimStats {
     // 형질에서 파생되는 생태 분류별 개체수 (사전 지정이 아니라 현재 형질 기준)
     pub producers: usize,
     pub predators: usize,
-    pub parasites: usize,
     pub drifters: usize,
     // 운동성: 섬모 유무로 갈리는 정착성 vs 유영성
     pub sessile: usize,
@@ -30,7 +29,6 @@ pub struct SimStats {
     pub avg_speed: f32,
     pub avg_photosynthesis: f32,
     pub avg_teeth: f32,
-    pub avg_sucker: f32,
     /// 평균 눈 개수 (0~4) — 시각의 진화 방향
     pub avg_eyes: f32,
     pub avg_smell: f32,
@@ -57,9 +55,9 @@ fn collect_stats(
 
     let mut n = 0usize;
     let (mut gen_sum, mut energy_sum) = (0f64, 0f64);
-    let mut roles = [0usize; 4];
+    let mut roles = [0usize; 3];
     let (mut sessile, mut motile) = (0usize, 0usize);
-    let mut sums = [0f64; 10]; // size, speed, photo, teeth, sucker, vision, smell, touch, cilia, learn
+    let mut sums = [0f64; 9]; // size, speed, photo, teeth, vision, smell, touch, cilia, learn
 
     for (dna, cell) in cells.iter() {
         if !cell.alive {
@@ -72,8 +70,7 @@ fn collect_stats(
         match dna.role() {
             Role::Producer => roles[0] += 1,
             Role::Predator => roles[1] += 1,
-            Role::Parasite => roles[2] += 1,
-            Role::Drifter => roles[3] += 1,
+            Role::Drifter => roles[2] += 1,
         }
         if dna.is_sessile() {
             sessile += 1;
@@ -82,7 +79,7 @@ fn collect_stats(
         }
         for (sum, value) in sums.iter_mut().zip([
             dna.size, dna.speed, dna.photosynthesis, dna.teeth,
-            dna.sucker, dna.eye_count() as f32, dna.smell, dna.touch, dna.cilia_power(),
+            dna.eye_count() as f32, dna.smell, dna.touch, dna.cilia_power(),
             dna.learn_rate,
         ]) {
             *sum += value as f64;
@@ -93,12 +90,11 @@ fn collect_stats(
     let div = n.max(1) as f64;
     stats.avg_generation = (gen_sum / div) as f32;
     stats.avg_energy_ratio = (energy_sum / div) as f32;
-    [stats.producers, stats.predators, stats.parasites, stats.drifters] =
-        [roles[0], roles[1], roles[2], roles[3]];
+    [stats.producers, stats.predators, stats.drifters] = [roles[0], roles[1], roles[2]];
     [stats.sessile, stats.motile] = [sessile, motile];
     [
         stats.avg_size, stats.avg_speed, stats.avg_photosynthesis, stats.avg_teeth,
-        stats.avg_sucker, stats.avg_eyes, stats.avg_smell, stats.avg_touch, stats.avg_cilia,
+        stats.avg_eyes, stats.avg_smell, stats.avg_touch, stats.avg_cilia,
         stats.avg_learn_rate,
     ] = sums.map(|s| (s / div) as f32);
 }
@@ -118,8 +114,8 @@ fn log_ecosystem(time: Res<Time<Real>>, mut timer: Local<Option<Timer>>, stats: 
         return;
     }
     info!(
-        "fps={:.0} pop={} (prod {} / pred {} / para {} / drift {}) sessile {} motile {} detritus {} gen max {} avg {:.1} | births {} deaths {}",
-        stats.fps, stats.population, stats.producers, stats.predators, stats.parasites, stats.drifters,
+        "fps={:.0} pop={} (prod {} / pred {} / drift {}) sessile {} motile {} detritus {} gen max {} avg {:.1} | births {} deaths {}",
+        stats.fps, stats.population, stats.producers, stats.predators, stats.drifters,
         stats.sessile, stats.motile, stats.detritus,
         stats.max_generation, stats.avg_generation, stats.births, stats.deaths,
     );

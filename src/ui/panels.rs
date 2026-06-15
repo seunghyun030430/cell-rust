@@ -162,7 +162,6 @@ pub(super) fn setup_ui(mut commands: Commands) {
                 ("energy", Metric::AvgEnergy),
                 ("photo", Metric::AvgPhoto),
                 ("teeth", Metric::AvgTeeth),
-                ("sucker", Metric::AvgSucker),
                 ("eyes", Metric::AvgEyes),
                 ("smell", Metric::AvgSmell),
                 ("cilia", Metric::AvgCilia),
@@ -355,7 +354,6 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     ("teeth", Metric::SelTeeth),
                     ("hardness", Metric::SelHardness),
                     ("mouth", Metric::SelMouth),
-                    ("sucker", Metric::SelSucker),
                     ("eyes", Metric::SelEyes),
                     ("smell", Metric::SelSmell),
                     ("touch", Metric::SelTouch),
@@ -481,8 +479,7 @@ pub(super) fn update_stats_text(
          generation max {} avg {:.1}\n\
          \n\
          emergent groups\n\
-         producer {:>4}  predator {:>4}\n\
-         parasite {:>4}  drifter  {:>4}\n\
+         producer {:>4}  predator {:>4}  drifter {:>4}\n\
          sessile  {:>4}  motile   {:>4}\n\
          detritus {:>4}",
         stats.fps,
@@ -495,7 +492,6 @@ pub(super) fn update_stats_text(
         stats.avg_generation,
         stats.producers,
         stats.predators,
-        stats.parasites,
         stats.drifters,
         stats.sessile,
         stats.motile,

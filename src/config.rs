@@ -55,9 +55,6 @@ pub const BODY_BASAL_COST: f32 = 0.5;
 pub const MEAT_VALUE: f32 = 30.0;
 /// 포식 에너지 흡수 효율
 pub const EAT_EFFICIENCY: f32 = 0.7;
-/// 빨판 흡혈 속도 (에너지/초)
-pub const SUCK_RATE: f32 = 7.0;
-pub const SUCK_EFFICIENCY: f32 = 0.85;
 /// 신경 조직 유지비 (W1 가중치당/초) — 입력·눈이 많을수록 비싸다
 pub const NEURAL_COST_PER_WEIGHT: f32 = 0.0015;
 /// 속도 입력 정규화 기준 (이 속도에서 입력 1.0)
@@ -72,7 +69,7 @@ pub const REWARD_GAIN: f32 = 9.0;
 pub const LEARN_COST_COEF: f32 = 0.15;
 
 // ---------- 개체군 ----------
-pub const INITIAL_CELLS: usize = 800;
+pub const INITIAL_CELLS: usize = 5000;
 /// 이 수 미만이면 외부 유입 개체 스폰 (전멸 방지)
 pub const MIN_POPULATION: usize = 60;
 /// 이 수 이상이면 번식 중단 (과밀 방지).
@@ -120,6 +117,11 @@ pub const BITE_SIZE_BASE: f32 = 0.5;
 pub const HARDNESS_COST_COEF: f32 = 0.5;
 /// 입 유지비 계수 — 큰 입은 비싸다
 pub const MOUTH_COST_COEF: f32 = 0.3;
+/// 입은 선택 형질(눈·섬모처럼 가변) — 초기 보유 확률 / 번식 시 생길·사라질 확률.
+/// 입이 없으면 못 먹는다(순수 광합성자). 먹는 개체만 입을 유지한다.
+pub const INITIAL_MOUTH_CHANCE: f32 = 0.6;
+pub const MOUTH_ADD_CHANCE: f32 = 0.05;
+pub const MOUTH_REMOVE_CHANCE: f32 = 0.04;
 
 // ---------- 충돌 ----------
 /// 셀끼리 겹쳤을 때 밀어내는 강도 (0~1, 프레임당 분리 비율)
@@ -175,6 +177,9 @@ pub const VISION_RANGE: f32 = 35.0;
 pub const SMELL_RANGE: f32 = 25.0;
 /// 촉각 추가 거리
 pub const TOUCH_RANGE: f32 = 4.0;
+/// 감각 스캔에서 한 셀이 살펴보는 최대 이웃 수(지각 한계). 고밀도 군집에서 감각 비용을
+/// O(밀도)→O(상수)로 묶어, 개체수가 늘어도 프레임이 급락하지 않게 한다(가까운 이웃 우선, 근사).
+pub const SENSE_MAX_NEIGHBORS: usize = 48;
 
 /// 깊이 y(음수)에서의 광량 (0~1)
 pub fn light_at(y: f32) -> f32 {

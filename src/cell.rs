@@ -176,8 +176,7 @@ pub(crate) fn spawn_appendages(
     assets: &CellAssets,
     axes: Vec3, // 체형 축 배율 — 부착 '위치'만 타원체 표면으로 옮긴다(메시 크기는 균일 유지)
     teeth: f32,
-    mouth_dir: Vec3,
-    mouth_size: f32,
+    mouth: Option<(Vec3, f32)>, // (방향, 크기) — 없으면(순수 광합성자) 입·이빨을 안 그린다
     cilia: &[(Vec3, Vec3, Vec3, f32)], // (부착위치 pos, 전방 fwd, 횡 trans, 파워)
     layers: RenderLayers,              // 렌더 레이어 — 월드(0) 또는 프리뷰(2)에 같은 코드 재사용
 ) {
@@ -186,42 +185,44 @@ pub(crate) fn spawn_appendages(
     // 레이어도 함께 묶어 각 부속기관에 부여한다(중첩 튜플도 Bundle).
     let lod = || (VisibilityRange::abrupt(0.0, APPENDAGE_LOD_DIST), layers.clone());
 
-    // 입: 부착 방향에 어두운 구체로 표시. 크기가 클수록 큰 먹이를 삼킨다.
-    let mouth_dir = mouth_dir.normalize_or(Vec3::Z);
-    let gape = 0.18 + 0.4 * mouth_size;
-    p.spawn((
-        Mesh3d(assets.sphere.clone()),
-        MeshMaterial3d(assets.mouth_mat.clone()),
-        Transform {
-            translation: mouth_dir * 0.92 * axes,
-            scale: Vec3::splat(gape),
-            ..default()
-        },
-        lod(),
-    ));
+    // 입(있을 때만): 입 구체 + 이빨 다발. 입이 없으면(순수 광합성자) 둘 다 안 그린다.
+    if let Some((mouth_dir, mouth_size)) = mouth {
+        let mouth_dir = mouth_dir.normalize_or(Vec3::Z);
+        let gape = 0.18 + 0.4 * mouth_size;
+        p.spawn((
+            Mesh3d(assets.sphere.clone()),
+            MeshMaterial3d(assets.mouth_mat.clone()),
+            Transform {
+                translation: mouth_dir * 0.92 * axes,
+                scale: Vec3::splat(gape),
+                ..default()
+            },
+            lod(),
+        ));
 
-    // 이빨: 입 둘레에 원뿔 다발(입 방향 기준). 형질이 강할수록 많고 길다.
-    if teeth > 0.2 {
-        let to_mouth = Quat::from_rotation_arc(Vec3::Z, mouth_dir);
-        let n = (1.0 + 5.0 * teeth) as usize;
-        let len = 0.3 + 0.5 * teeth;
-        for i in 0..n {
-            let angle = i as f32 / n as f32 * std::f32::consts::TAU;
-            let tilt = 0.6_f32;
-            let local = (Vec3::Z * tilt.cos()
-                + (Vec3::X * angle.cos() + Vec3::Y * angle.sin()) * tilt.sin())
-            .normalize();
-            let dir = to_mouth * local;
-            p.spawn((
-                Mesh3d(assets.cone.clone()),
-                MeshMaterial3d(assets.tooth_mat.clone()),
-                Transform {
-                    translation: dir * 1.05 * axes,
-                    rotation: Quat::from_rotation_arc(Vec3::Y, dir),
-                    scale: Vec3::new(0.14, len, 0.14),
-                },
-                lod(),
-            ));
+        // 이빨: 입 둘레에 원뿔 다발(입 방향 기준). 형질이 강할수록 많고 길다.
+        if teeth > 0.2 {
+            let to_mouth = Quat::from_rotation_arc(Vec3::Z, mouth_dir);
+            let n = (1.0 + 5.0 * teeth) as usize;
+            let len = 0.3 + 0.5 * teeth;
+            for i in 0..n {
+                let angle = i as f32 / n as f32 * std::f32::consts::TAU;
+                let tilt = 0.6_f32;
+                let local = (Vec3::Z * tilt.cos()
+                    + (Vec3::X * angle.cos() + Vec3::Y * angle.sin()) * tilt.sin())
+                .normalize();
+                let dir = to_mouth * local;
+                p.spawn((
+                    Mesh3d(assets.cone.clone()),
+                    MeshMaterial3d(assets.tooth_mat.clone()),
+                    Transform {
+                        translation: dir * 1.05 * axes,
+                        rotation: Quat::from_rotation_arc(Vec3::Y, dir),
+                        scale: Vec3::new(0.14, len, 0.14),
+                    },
+                    lod(),
+                ));
+            }
         }
     }
 
@@ -461,7 +462,8 @@ fn appendage_lod(
                 .map(|c| (c.pos, c.fwd, c.trans, c.power))
                 .collect();
             let axes = dna.body_axes_unit();
-            let (teeth, mouth_dir, mouth_size) = (dna.teeth, dna.mouth_dir(), dna.mouth.size);
+            let teeth = dna.teeth;
+            let mouth = dna.mouth.as_ref().map(|m| (m.pos, m.size));
             commands
                 .entity(entity)
                 .insert(HasAppendages)
@@ -471,8 +473,7 @@ fn appendage_lod(
                         &assets,
                         axes,
                         teeth,
-                        mouth_dir,
-                        mouth_size,
+                        mouth,
                         &cilia,
                         RenderLayers::layer(0),
                     );

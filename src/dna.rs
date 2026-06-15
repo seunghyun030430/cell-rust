@@ -60,12 +60,10 @@ pub struct Dna {
     pub photosynthesis: f32,
     /// 이빨 — 깨무는 힘(강도 이하의 몸·무기물을 부순다)
     pub teeth: f32,
-    /// 몸 강도(armor) — 클수록 포식에 잘 안 부서진다(기생엔 무력)
+    /// 몸 강도(armor) — 클수록 포식에 잘 안 부서진다. **눈에는 파란색(B)으로 보인다**.
     pub hardness: f32,
-    /// 입 — 부착 위치·크기. 먹이는 입에 닿아야, 입 크기 이하만 삼킨다.
-    pub mouth: Mouth,
-    /// 빨판 — 기생 형질 (부숴 삼킬 수 없는 대상을 흡수)
-    pub sucker: f32,
+    /// 입(선택) — 부착 위치·크기. 없으면 못 먹는다(순수 광합성자). 먹이는 입에 닿고 크기 이하만 삼킴.
+    pub mouth: Option<Mouth>,
     /// 후각 (무방향 전방위)
     pub smell: f32,
     /// 촉각 (근거리)
@@ -109,8 +107,8 @@ impl Dna {
             photosynthesis: rng.random(),
             teeth: rng.random(),
             hardness: rng.random(),
-            mouth: Mouth { pos: random_unit(rng), size: rng.random() },
-            sucker: rng.random(),
+            mouth: (rng.random::<f32>() < INITIAL_MOUTH_CHANCE)
+                .then(|| Mouth { pos: random_unit(rng), size: rng.random() }),
             smell: rng.random(),
             touch: rng.random(),
             preferred_temp: rng.random(),
@@ -139,8 +137,6 @@ impl Dna {
             &mut child.photosynthesis,
             &mut child.teeth,
             &mut child.hardness,
-            &mut child.mouth.size,
-            &mut child.sucker,
             &mut child.smell,
             &mut child.touch,
             &mut child.preferred_temp,
@@ -149,10 +145,20 @@ impl Dna {
             mut_gene(gene);
         }
 
-        // 입 부착 위치 변이 (눈처럼 방향이 진화)
-        if rng.random::<f32>() < MUTATION_CHANCE {
-            child.mouth.pos =
-                (child.mouth.pos + random_unit(rng) * EYE_DIR_SIGMA).normalize_or(Vec3::Z);
+        // 입(선택): 있으면 위치·크기 변이, 그리고 생기거나 사라질 확률(눈·섬모처럼 가변)
+        if let Some(m) = &mut child.mouth {
+            if rng.random::<f32>() < MUTATION_CHANCE {
+                m.pos = (m.pos + random_unit(rng) * EYE_DIR_SIGMA).normalize_or(Vec3::Z);
+            }
+            if rng.random::<f32>() < MUTATION_CHANCE {
+                m.size =
+                    (m.size + rng.random_range(-MUTATION_SIGMA..MUTATION_SIGMA)).clamp(0.0, 1.0);
+            }
+        }
+        if child.mouth.is_none() && rng.random::<f32>() < MOUTH_ADD_CHANCE {
+            child.mouth = Some(Mouth { pos: random_unit(rng), size: rng.random() });
+        } else if child.mouth.is_some() && rng.random::<f32>() < MOUTH_REMOVE_CHANCE {
+            child.mouth = None;
         }
 
         // 눈 방향·시력 변이
@@ -271,14 +277,25 @@ impl Dna {
         self.hardness * (BITE_SIZE_BASE + radius)
     }
 
-    /// 삼킬 수 있는 먹이의 최대 반지름 (입 크기에서 결정)
-    pub fn max_food_radius(&self) -> f32 {
-        MOUTH_MIN_GAPE + self.mouth.size * MOUTH_GAPE_RANGE
+    /// 입 크기(없으면 0) — 유지비·렌더용
+    pub fn mouth_size(&self) -> f32 {
+        self.mouth.as_ref().map_or(0.0, |m| m.size)
     }
 
-    /// 입의 몸-국소 방향(정규화)
+    /// 삼킬 수 있는 먹이의 최대 반지름. **입이 없으면 0**(아무것도 못 삼킴 → 못 먹음).
+    pub fn max_food_radius(&self) -> f32 {
+        match &self.mouth {
+            Some(m) => MOUTH_MIN_GAPE + m.size * MOUTH_GAPE_RANGE,
+            None => 0.0,
+        }
+    }
+
+    /// 입의 몸-국소 방향(없으면 전방 Z 기본 — max_food_radius=0 이라 섭취엔 안 쓰임)
     pub fn mouth_dir(&self) -> Vec3 {
-        self.mouth.pos.normalize_or(Vec3::Z)
+        match &self.mouth {
+            Some(m) => m.pos.normalize_or(Vec3::Z),
+            None => Vec3::Z,
+        }
     }
 
     /// 형질 유지비 (에너지/초). 감각·신경망 모두 비용이 있어 "입력이 많다고 무조건 이득"이 아니다.
@@ -288,8 +305,7 @@ impl Dna {
         0.2 + 0.2 * self.size
             + 0.6 * self.teeth
             + HARDNESS_COST_COEF * self.hardness // 강도(armor) 조직
-            + MOUTH_COST_COEF * self.mouth.size  // 입 조직
-            + 0.4 * self.sucker
+            + MOUTH_COST_COEF * self.mouth_size() // 입 조직(없으면 0)
             + 0.22 * self.vision_acuity()      // 눈 조직
             + 0.2 * self.smell
             + 0.1 * self.touch
@@ -305,13 +321,13 @@ impl Dna {
         self.cilia_power() < SESSILE_THRESHOLD
     }
 
-    /// 형질을 RGB 벡터로: R=이빨, G=광합성, B=빨판. **눈이 보는 색이 곧 이 값**이고,
+    /// 형질을 RGB 벡터로: R=이빨(공격), G=광합성(먹이), B=강도(방어). **눈이 보는 색이 곧 이 값**이고,
     /// 망은 이 색으로 적/먹이를 스스로 판단한다(prey/threat 라벨 없음).
     pub fn color_rgb(&self) -> Vec3 {
         Vec3::new(
             0.15 + 0.85 * self.teeth,
             0.15 + 0.85 * self.photosynthesis,
-            0.20 + 0.80 * self.sucker,
+            0.20 + 0.80 * self.hardness,
         )
     }
 
@@ -325,8 +341,6 @@ impl Dna {
     pub fn role(&self) -> Role {
         if self.teeth > 0.3 {
             Role::Predator
-        } else if self.sucker > 0.3 {
-            Role::Parasite
         } else if self.photosynthesis > 0.35 {
             Role::Producer
         } else {
@@ -340,6 +354,5 @@ impl Dna {
 pub enum Role {
     Producer,
     Predator,
-    Parasite,
     Drifter,
 }

@@ -155,7 +155,8 @@ pub(super) fn update_preview(
         }
         let cilia: Vec<(Vec3, Vec3, Vec3, f32)> =
             dna.cilia.iter().map(|c| (c.pos, c.fwd, c.trans, c.power)).collect();
-        let (teeth, mouth_dir, mouth_size) = (dna.teeth, dna.mouth_dir(), dna.mouth.size);
+        let teeth = dna.teeth;
+        let mouth = dna.mouth.as_ref().map(|m| (m.pos, m.size));
         let material = preview.material.clone();
         let sphere = assets.sphere.clone();
         let layer = RenderLayers::layer(PREVIEW_LAYER);
@@ -169,7 +170,7 @@ pub(super) fn update_preview(
                     Transform::from_scale(axes),
                     layer.clone(),
                 ));
-                spawn_appendages(p, &assets, axes, teeth, mouth_dir, mouth_size, &cilia, layer.clone());
+                spawn_appendages(p, &assets, axes, teeth, mouth, &cilia, layer.clone());
             })
             .id();
         preview.root = Some(root);
