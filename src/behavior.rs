@@ -167,7 +167,7 @@ fn deaths(
             stats.deaths += 1;
             continue;
         }
-        if cell.energy <= 0.0 {
+        if cell.energy <= STARVE_THRESHOLD {
             // 굶어 죽음 — 몸이 무기질 조각으로 분해된다(수명은 따로 없다). 상한이 가까우면
             // 들어갈 칸 수만큼만 '더 적게·더 크게' 쪼개 biomass(에너지)를 보존한다(증발 방지).
             let chunks = CORPSE_CHUNKS.min(MAX_NUTRIENT.saturating_sub(n_food));

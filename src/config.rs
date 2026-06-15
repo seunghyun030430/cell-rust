@@ -37,6 +37,9 @@ pub const TEMP_SURFACE: f32 = 0.95;
 pub const TEMP_BOTTOM: f32 = 0.05;
 
 // ---------- 에너지 / 대사 ----------
+/// 에너지가 이 값 이하가 되면 굶어 죽는다. 0이 아니라 약간 위로 둬서, 흡혈로 0 근처까지 빨린
+/// 광합성 숙주가 ε 에너지로 영구 생존(불멸 배터리)하는 걸 막는다 — 기생도 자연히 치명적이 됨.
+pub const STARVE_THRESHOLD: f32 = 1.0;
 /// 광합성 생산 계수. 빛은 '노출 표면적'(∝ radius²)으로만 모인다 — 약한 태양 플럭스가 상한.
 pub const PHOTO_RATE: f32 = 6.0;
 /// 정주성(basking) 제약: 헤엄칠수록(exertion) 광합성 효율이 급락. income ×= 1/(1+이값×exertion).

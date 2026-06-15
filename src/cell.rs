@@ -14,7 +14,7 @@ use crate::dna::Dna;
 /// 셀의 내부 상태
 #[derive(Component)]
 pub struct Cell {
-    /// 현재 에너지 (0이 되면 사망 — 수명은 따로 없다)
+    /// 현재 에너지 (STARVE_THRESHOLD 이하면 굶어 죽음 — 수명은 따로 없다)
     pub energy: f32,
     /// 에너지 최대 용량 (DNA 크기에서 결정)
     pub capacity: f32,
