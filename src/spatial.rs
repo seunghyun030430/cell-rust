@@ -11,8 +11,8 @@
 //! 신선도 주의: 인덱스는 빌드 시점 위치의 스냅샷이다. 이동 단계(Move) 전후로 위치가
 //! 바뀌므로 시스템은 **자기 단계에서** 인덱스를 만든다(senses=이동 전, collisions/eat=이동 후).
 
+use bevy::platform::collections::HashMap; // foldhash 기반 — 작은 IVec3 키에 std SipHash보다 훨씬 빠름
 use bevy::prelude::*;
-use std::collections::HashMap;
 
 use crate::cell::Cell;
 use crate::dna::Dna;
@@ -39,7 +39,7 @@ impl SpatialGrid {
     pub fn new(cell: f32) -> Self {
         Self {
             cell: cell.max(0.01),
-            map: HashMap::new(),
+            map: HashMap::default(),
             buckets: Vec::new(),
             live: 0,
         }
