@@ -464,13 +464,13 @@ pub(super) fn setup_ui(mut commands: Commands) {
 /// 좌측 통계 패널(숫자) 갱신
 pub(super) fn update_stats_text(
     stats: Res<SimStats>,
-    vtime: Res<Time<Virtual>>,
+    turbo: Res<crate::config::Turbo>,
     mut text: Single<&mut Text, With<StatsText>>,
 ) {
-    let speed = if vtime.is_paused() {
+    let speed = if turbo.0 == 0 {
         "PAUSED".to_string()
     } else {
-        format!("{:.1}x", vtime.relative_speed())
+        format!("{}x", turbo.0)
     };
     text.0 = format!(
         "OCEAN CELL EVOLUTION\n\

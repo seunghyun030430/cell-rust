@@ -20,10 +20,29 @@ mod stats;
 mod ui;
 
 use bevy::prelude::*;
-use config::SimSet;
+use config::{SimSet, SimStep, Turbo, SIM_DT};
+use std::time::Duration;
+
+/// 빨리감기 드라이버: 프레임당 `SimStep` 스케줄을 `Turbo`회 실행한다(렌더는 프레임당 1회).
+/// 각 틱마다 전역 `Time`을 고정 `SIM_DT`만큼 진행시켜, 프레임률과 무관하게 결정론적으로 돈다
+/// — 시뮬 시스템 코드는 그대로다(`time.delta_secs()`가 SIM_DT를 돌려줌).
+fn drive_sim(world: &mut World) {
+    let turbo = world.resource::<Turbo>().0;
+    if turbo == 0 {
+        return; // 일시정지
+    }
+    let step = Duration::from_secs_f32(SIM_DT);
+    for _ in 0..turbo {
+        world.resource_mut::<Time>().advance_by(step);
+        world.run_schedule(SimStep);
+    }
+}
 
 fn main() {
     App::new()
+        // 드물게 '이미 despawn된 엔티티에 명령' 레이스가 나도 시뮬 전체가 죽지 않도록,
+        // 명령/시스템 에러를 패닉 대신 경고 로그로 처리한다(시뮬 지속). 자주 뜨면 진짜 버그 신호.
+        .set_error_handler(bevy::ecs::error::warn)
         .insert_resource(ClearColor(Color::srgb(0.012, 0.06, 0.12)))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -32,18 +51,21 @@ fn main() {
             }),
             ..default()
         }))
-        // 시뮬레이션 단계: 감각/사고 → 이동 → 대사/포식 → 번식/사망 → UI
+        // 시뮬레이션 틱 단계는 SimStep 스케줄에서: 감각/사고 → 이동 → 대사/포식 → 번식/사망.
+        // (Ui·렌더는 Update 에 남아 프레임당 1회. drive_sim 이 프레임당 Turbo회 SimStep 을 돌림)
+        .init_schedule(SimStep)
+        .init_resource::<Turbo>()
         .configure_sets(
-            Update,
+            SimStep,
             (
                 SimSet::Sense,
                 SimSet::Move,
                 SimSet::Life,
                 SimSet::Population,
-                SimSet::Ui,
             )
                 .chain(),
         )
+        .add_systems(Update, drive_sim.before(SimSet::Ui))
         .add_plugins((
             environment::EnvironmentPlugin,
             camera::CameraPlugin,

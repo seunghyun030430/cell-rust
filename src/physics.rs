@@ -58,10 +58,26 @@ fn movement(
         cell.exertion = exertion;
 
         // 직선: 몸-국소 합력을 월드로. 근력(speed)=전역 효율, 몸집↑일수록 둔함.
-        let swim_accel = (transform.rotation * force) * (1.5 + 6.0 * dna.speed) / (0.4 + radius);
+        let swim_accel =
+            (transform.rotation * force) * (1.5 + 6.0 * dna.speed) * SWIM_THRUST_SCALE
+                / (0.4 + radius);
         let accel = swim_accel + Vec3::Y * buoyancy_accel;
         velocity.0 += accel * dt;
-        velocity.0 *= (1.0 - DRAG * dt).max(0.0);
+
+        // 방향성 항력: 진행 방향의 '전방 단면적'이 클수록 더 끈다(넓은 면으로 밀면 느림).
+        // 타원체 단면적 ∝ √((ay·az·dx)²+(ax·az·dy)²+(ax·ay·dz)²), 구형이면 1.0.
+        // → 캡슐은 장축으로 빠르고, 동전은 넓은 면이 끌려 느리게·천천히 가라앉는 표류자가 된다.
+        let speed = velocity.0.length();
+        let drag_factor = if speed > 1e-4 {
+            let a = dna.body_axes_unit();
+            let d = (transform.rotation.conjugate() * (velocity.0 / speed)).abs();
+            ((a.y * a.z * d.x).powi(2) + (a.x * a.z * d.y).powi(2) + (a.x * a.y * d.z).powi(2))
+                .sqrt()
+                .clamp(0.2, 4.0) // 하한: 초유선형 폭주 방지 / 상한: 한 프레임 과감쇠 방지
+        } else {
+            1.0
+        };
+        velocity.0 *= (1.0 - DRAG * drag_factor * dt).max(0.0);
 
         // 회전: 합토크 → 각가속도(관성모멘트 ∝ 크기), 물 항력으로 감쇠, 상한 클램프
         let inertia = (radius * radius * (0.6 + dna.size)).max(0.05);
@@ -147,6 +163,6 @@ pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (movement, collisions).chain().in_set(SimSet::Move));
+        app.add_systems(SimStep, (movement, collisions).chain().in_set(SimSet::Move));
     }
 }

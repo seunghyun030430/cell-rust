@@ -1,6 +1,7 @@
 //! 시뮬레이션 전역 상수와 시스템 실행 순서 정의.
 //! 밸런스 조정은 대부분 이 파일에서 가능하다.
 
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
 
 // ---------- 월드 (바다) ----------
@@ -13,8 +14,12 @@ pub const DEPTH: f32 = 200.0;
 
 // ---------- 물리 ----------
 pub const GRAVITY: f32 = 9.8;
-/// 물 항력 계수 (속도 감쇠 /초)
+/// 물 항력 기준 계수 (구형 기준, 속도 감쇠 /초). 체형에 따라 진행 방향 전방 단면적으로
+/// 배율이 곱해진다(physics: 캡슐 장축↓·동전 넓은면↑). 구형이면 배율 1.0이라 이 값 그대로.
 pub const DRAG: f32 = 2.0;
+/// 유영 추진 배율 — 같은 섬모 힘 대비 직선 이동 속도. 항력 평형이라 정상 속도 ∝ 가속도라,
+/// 이 값이 곧 속도 배율이다(회전 속도·유영 에너지 비용은 영향 없음).
+pub const SWIM_THRUST_SCALE: f32 = 3.0;
 /// 회전 항력 (각속도 감쇠 /초)
 pub const ANG_DRAG: f32 = 3.0;
 /// 각속도 상한 (rad/s) — 폭주 방지
@@ -193,3 +198,26 @@ pub enum SimSet {
     /// 통계 집계 + UI 갱신
     Ui,
 }
+
+// ---------- 빨리감기 (서브스텝) ----------
+/// 한 시뮬레이션 틱의 고정 진행 시간(초). 프레임률과 무관한 결정론적 틱.
+/// (1/60 ≈ 0.0167 < MAX_DT 라 기존 `.min(MAX_DT)` 클램프는 무영향)
+pub const SIM_DT: f32 = 1.0 / 60.0;
+/// 최대 배속 = 렌더 프레임당 시뮬레이션 틱 수 상한.
+pub const MAX_TURBO: u32 = 500;
+
+/// 빨리감기 배속 = 렌더 프레임당 시뮬레이션 틱 수. 0이면 일시정지.
+/// 렌더는 프레임당 1회뿐이라, 높일수록 렌더 1회에 더 많은 진화를 압축한다(렌더 비용 분할상환).
+#[derive(Resource)]
+pub struct Turbo(pub u32);
+
+impl Default for Turbo {
+    fn default() -> Self {
+        Self(1)
+    }
+}
+
+/// 시뮬레이션 틱 스케줄. `Update`와 분리돼 드라이버가 프레임당 `Turbo`회 실행한다.
+/// Sense→Move→Life→Population 이 여기 들어가고, Ui·렌더·카메라·애니메이션은 `Update`에 남는다.
+#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SimStep;

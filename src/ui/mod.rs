@@ -16,7 +16,7 @@ mod theme;
 
 use bevy::prelude::*;
 
-use crate::config::SimSet;
+use crate::config::{MAX_TURBO, SimSet, Turbo};
 
 use actions::{cell_actions, update_action_bar};
 use bars::update_bars;
@@ -42,25 +42,36 @@ pub struct Selection(pub Option<Entity>);
 #[derive(Resource, Default)]
 pub struct CursorOverUi(pub bool);
 
-/// SPACE 일시정지, 1~4 배속
-fn time_controls(keys: Res<ButtonInput<KeyCode>>, mut vtime: ResMut<Time<Virtual>>) {
+/// SPACE 일시정지/재개, 1~5 배속 프리셋, [ ] 로 ±1 정수 미세조절. (Turbo = 프레임당 시뮬 틱 수)
+fn time_controls(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut turbo: ResMut<Turbo>,
+    mut last: Local<u32>,
+) {
     if keys.just_pressed(KeyCode::Space) {
-        if vtime.is_paused() {
-            vtime.unpause();
+        if turbo.0 == 0 {
+            turbo.0 = (*last).max(1); // 재개
         } else {
-            vtime.pause();
+            *last = turbo.0; // 정지 전 배속 기억
+            turbo.0 = 0;
         }
     }
-    for (key, speed) in [
-        (KeyCode::Digit1, 0.5),
-        (KeyCode::Digit2, 1.0),
-        (KeyCode::Digit3, 2.0),
-        (KeyCode::Digit4, 4.0),
-        (KeyCode::Digit0, 10.0), // 빨리감기: 실효 속도는 MAX_DT·fps 상한(저fps에선 덜 붙음)
+    for (key, n) in [
+        (KeyCode::Digit1, 1),
+        (KeyCode::Digit2, 5),
+        (KeyCode::Digit3, 25),
+        (KeyCode::Digit4, 100),
+        (KeyCode::Digit5, MAX_TURBO),
     ] {
         if keys.just_pressed(key) {
-            vtime.set_relative_speed(speed);
+            turbo.0 = n;
         }
+    }
+    if keys.just_pressed(KeyCode::BracketRight) {
+        turbo.0 = (turbo.0 + 1).min(MAX_TURBO); // ] : +1
+    }
+    if keys.just_pressed(KeyCode::BracketLeft) {
+        turbo.0 = turbo.0.saturating_sub(1); // [ : -1
     }
 }
 

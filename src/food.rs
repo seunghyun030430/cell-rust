@@ -70,11 +70,15 @@ pub fn spawn_detritus(
     pos: Vec3,
     total_energy: f32,
     body_radius: f32,
+    chunks: usize, // 실제로 흩뿌릴 조각 수 — 상한이 가까우면 더 적게(대신 더 크게) 쪼개 에너지 보존
     rng: &mut impl Rng,
 ) {
-    let e_each = total_energy / CORPSE_CHUNKS as f32;
+    if chunks == 0 {
+        return;
+    }
+    let e_each = total_energy / chunks as f32;
     let r = (body_radius * 0.35).clamp(0.18, 0.6);
-    for _ in 0..CORPSE_CHUNKS {
+    for _ in 0..chunks {
         let offset = Vec3::new(
             rng.random_range(-1.0..1.0),
             rng.random_range(-1.0..1.0),
@@ -129,12 +133,16 @@ fn spawn_minerals(
     }
 }
 
-/// 영양분은 천천히 가라앉아 해저에 쌓인다 (분해 소실 없음 — 먹혀야 사라진다)
-fn food_sink(time: Res<Time>, mut food: Query<&mut Transform, With<Food>>) {
+/// 영양분의 수직 이동: 가벼운(무른) 것은 떠오르고 무거운(단단한) 것은 가라앉는다.
+/// 밀도 대용으로 hardness 를 쓴다(단단한 광물일수록 무겁다). 소실 없음 — 먹혀야 사라진다.
+/// vy>0 상승(수면쪽)·vy<0 하강. h=0(무른 A·사체)→+0.4 떠오름, h=0.85(C)→-1.8 가라앉음.
+fn food_drift(time: Res<Time>, mut food: Query<(&mut Transform, &Food)>) {
     let dt = time.delta_secs().min(MAX_DT);
-    for mut transform in food.iter_mut() {
+    for (mut transform, f) in food.iter_mut() {
         let r = transform.scale.x;
-        transform.translation.y = (transform.translation.y - 2.0 * dt).max(-DEPTH + r);
+        let vy = 0.4 - f.hardness * 2.6;
+        // 수면(-r) ~ 해저(-DEPTH+r) 사이로 가둔다
+        transform.translation.y = (transform.translation.y + vy * dt).clamp(-DEPTH + r, -r);
     }
 }
 
@@ -178,7 +186,7 @@ fn eat_food(
         if let Ok((_, _, _, mut cell)) = cells.get_mut(cell_e) {
             cell.energy = (cell.energy + energy).min(cell.capacity);
         }
-        commands.entity(food_e).despawn();
+        commands.entity(food_e).try_despawn();
     }
 }
 
@@ -187,8 +195,8 @@ pub struct FoodPlugin;
 impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, init_food_assets).add_systems(
-            Update,
-            (spawn_minerals, food_sink, eat_food).in_set(SimSet::Life),
+            SimStep,
+            (spawn_minerals, food_drift, eat_food).in_set(SimSet::Life),
         );
     }
 }

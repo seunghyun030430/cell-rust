@@ -23,6 +23,11 @@ cargo run --release    # 최고 성능
 ## 코드 규칙
 - 모듈은 책임별로 분리한다(`cell`/`dna`/`brain`/`physics`/`senses`/`behavior`/
   `food`/`ui`/`camera`/`environment`/`stats`/`spatial`).
-- 시스템 실행 순서는 `SimSet`(Sense→Move→Life→Population→Ui)을 따른다.
+- 시뮬레이션 틱 시스템(`SimSet` Sense→Move→Life→Population)은 **`SimStep` 스케줄**에 등록한다.
+  `Update`의 드라이버가 프레임당 `Turbo`회 실행한다(빨리감기, 틱마다 고정 `SIM_DT`).
+  UI·렌더·카메라·애니메이션은 `Update`(프레임당 1회, `SimSet::Ui`). 새 시뮬 로직은 SimStep,
+  표시/입력은 Update에 둔다.
+- 매 틱 대량 despawn/스폰이 일어나 레이스로 죽은 엔티티를 건드릴 수 있다 — 셀/먹이 despawn 은
+  `try_despawn`을 쓰고, 전역 에러 핸들러는 `warn`으로 둬 드문 레이스에 패닉하지 않는다.
 - 신경망은 가변 토폴로지다 — 눈(입력 W1 컬럼)·섬모(출력 W2 블록)를 추가/삭제할 때
   반드시 가중치 행렬을 함께 수술해 `Vec` 크기 불변식을 유지한다.

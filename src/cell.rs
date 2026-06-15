@@ -483,7 +483,7 @@ fn appendage_lod(
                     if body_meshes.contains(child) {
                         continue; // 몸체 메시는 유지하고 부속기관만 제거
                     }
-                    commands.entity(child).despawn();
+                    commands.entity(child).try_despawn();
                 }
             }
             commands.entity(entity).remove::<HasAppendages>();
@@ -497,7 +497,7 @@ impl Plugin for CellPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, (init_assets, spawn_initial_population).chain())
             .add_systems(
-                Update,
+                SimStep,
                 (metabolism, hebbian_learning).chain().in_set(SimSet::Life),
             )
             .add_systems(Update, (animate_cilia, appendage_lod));

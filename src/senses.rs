@@ -162,6 +162,6 @@ pub struct SensesPlugin;
 
 impl Plugin for SensesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, sense_and_think.in_set(SimSet::Sense));
+        app.add_systems(SimStep, sense_and_think.in_set(SimSet::Sense));
     }
 }

@@ -163,13 +163,15 @@ fn deaths(
 
     for (entity, transform, dna, cell) in cells.iter() {
         if !cell.alive {
-            commands.entity(entity).despawn(); // 포식당함 — 포식자가 이미 섭취
+            commands.entity(entity).try_despawn(); // 포식당함 — 포식자가 이미 섭취
             stats.deaths += 1;
             continue;
         }
         if cell.energy <= 0.0 {
-            // 굶어 죽음 — 몸이 대량의 무기질 조각으로 분해된다 (수명은 따로 없다)
-            if n_food + CORPSE_CHUNKS <= MAX_NUTRIENT {
+            // 굶어 죽음 — 몸이 무기질 조각으로 분해된다(수명은 따로 없다). 상한이 가까우면
+            // 들어갈 칸 수만큼만 '더 적게·더 크게' 쪼개 biomass(에너지)를 보존한다(증발 방지).
+            let chunks = CORPSE_CHUNKS.min(MAX_NUTRIENT.saturating_sub(n_food));
+            if chunks > 0 {
                 let radius = cell.radius(dna);
                 let biomass = 12.0 * radius * radius + cell.energy.max(0.0) * 0.5;
                 spawn_detritus(
@@ -178,11 +180,12 @@ fn deaths(
                     transform.translation,
                     biomass,
                     radius,
+                    chunks,
                     &mut rng,
                 );
-                n_food += CORPSE_CHUNKS;
+                n_food += chunks;
             }
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
             stats.deaths += 1;
         }
     }
@@ -221,9 +224,9 @@ pub struct BehaviorPlugin;
 
 impl Plugin for BehaviorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, eat.in_set(SimSet::Life))
+        app.add_systems(SimStep, eat.in_set(SimSet::Life))
             .add_systems(
-                Update,
+                SimStep,
                 (reproduce, deaths, immigration)
                     .chain()
                     .in_set(SimSet::Population),
