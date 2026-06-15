@@ -305,13 +305,20 @@ impl Dna {
         self.cilia_power() < SESSILE_THRESHOLD
     }
 
-    /// 형질을 색으로 표현: R=이빨, G=광합성, B=빨판
-    pub fn color(&self) -> Color {
-        Color::srgb(
+    /// 형질을 RGB 벡터로: R=이빨, G=광합성, B=빨판. **눈이 보는 색이 곧 이 값**이고,
+    /// 망은 이 색으로 적/먹이를 스스로 판단한다(prey/threat 라벨 없음).
+    pub fn color_rgb(&self) -> Vec3 {
+        Vec3::new(
             0.15 + 0.85 * self.teeth,
             0.15 + 0.85 * self.photosynthesis,
             0.20 + 0.80 * self.sucker,
         )
+    }
+
+    /// 형질을 색으로 표현 (렌더용)
+    pub fn color(&self) -> Color {
+        let c = self.color_rgb();
+        Color::srgb(c.x, c.y, c.z)
     }
 
     /// 통계/UI용 생태 역할 분류 (형질에서 파생)

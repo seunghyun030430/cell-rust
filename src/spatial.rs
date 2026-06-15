@@ -116,6 +116,8 @@ pub struct Snapshot {
     /// 몸 강도(armor)
     pub body_hardness: f32,
     pub sucker: f32,
+    /// 형질 색(R=이빨, G=광합성, B=빨판) — 눈이 이 색을 보고 적/먹이를 판단한다
+    pub color: Vec3,
 }
 
 impl Snapshot {
@@ -133,6 +135,7 @@ impl Snapshot {
             bite_force: dna.bite_force(radius),
             body_hardness: dna.body_hardness(radius),
             sucker: dna.sucker,
+            color: dna.color_rgb(),
         }
     }
 

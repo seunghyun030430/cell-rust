@@ -4,8 +4,8 @@
 use bevy::prelude::*;
 
 use crate::brain::{
-    Brain, CORE_INPUTS, IN_ANGVEL, IN_DEPTH, IN_ENERGY, IN_GROWTH, IN_HEADING, IN_LIGHT,
-    IN_SMELL_PREY, IN_SMELL_THREAT, IN_SPEED, IN_TEMP, IN_TOUCH,
+    input_count, Brain, CORE_INPUTS, EYE_CHANNELS, IN_ANGVEL, IN_DEPTH, IN_ENERGY, IN_GROWTH,
+    IN_HEADING, IN_LIGHT, IN_SMELL, IN_SPEED, IN_TEMP, IN_TOUCH,
 };
 use crate::cell::Cell;
 use crate::config::*;
@@ -81,10 +81,11 @@ fn sense_and_think(
                 .cloned()
                 .fold(smell_r.max(touch_r), f32::max);
 
-            let mut eye_prey = vec![f32::INFINITY; n_eyes];
-            let mut eye_threat = vec![f32::INFINITY; n_eyes];
-            let (mut smell_prey, mut smell_threat) = (f32::INFINITY, f32::INFINITY);
-            let (mut touch_dist, mut touch_threat) = (f32::INFINITY, false);
+            // 눈마다 '가장 가까운 셀'의 색·거리. 후각/촉각은 라벨 없는 근접/접촉(적·먹이 판단 안 함).
+            let mut eye_color = vec![Vec3::ZERO; n_eyes];
+            let mut eye_dist = vec![f32::INFINITY; n_eyes];
+            let mut smell_dist = f32::INFINITY;
+            let mut touch_dist = f32::INFINITY;
 
             index.for_each_near(me.pos, scan_r, |other| {
                 if other.entity == entity {
@@ -96,42 +97,28 @@ fn sense_and_think(
                     return;
                 }
                 let dir = offset / dist;
-                let is_prey = me.can_eat(other) || me.can_suck(other);
-                let is_threat = other.can_eat(&me);
-                if !is_prey && !is_threat {
-                    return;
-                }
-                // 시각: 각 눈의 전방 원뿔 안에 있을 때만
+                // 시각: 눈 원뿔 안에서 가장 가까운 셀의 '색'을 본다(적/먹이 판단은 망이 학습)
                 for k in 0..n_eyes {
                     if eye_range[k] > 0.0
                         && dist <= eye_range[k]
+                        && dist < eye_dist[k]
                         && dir.dot(eye_dir[k]) >= EYE_CONE_COS
                     {
-                        if is_prey && dist < eye_prey[k] {
-                            eye_prey[k] = dist;
-                        }
-                        if is_threat && dist < eye_threat[k] {
-                            eye_threat[k] = dist;
-                        }
+                        eye_dist[k] = dist;
+                        eye_color[k] = other.color;
                     }
                 }
-                // 후각(무방향)
-                if dist <= smell_r {
-                    if is_prey && dist < smell_prey {
-                        smell_prey = dist;
-                    }
-                    if is_threat && dist < smell_threat {
-                        smell_threat = dist;
-                    }
+                // 후각(무방향): 가장 가까운 셀까지 거리
+                if dist <= smell_r && dist < smell_dist {
+                    smell_dist = dist;
                 }
                 // 촉각(근거리)
                 if dist <= touch_r && dist < touch_dist {
                     touch_dist = dist;
-                    touch_threat = is_threat && !is_prey;
                 }
             });
 
-            let mut inputs = vec![0.0f32; CORE_INPUTS + n_eyes];
+            let mut inputs = vec![0.0f32; input_count(n_eyes)];
             inputs[IN_ENERGY] = cell.energy_ratio();
             inputs[IN_GROWTH] = cell.growth;
             inputs[IN_DEPTH] = (-me.pos.y / DEPTH).clamp(0.0, 1.0);
@@ -141,14 +128,15 @@ fn sense_and_think(
             // 자기수용 감각: 회전 제어를 학습하도록 현재 각속도·전방 기울기를 되먹인다
             inputs[IN_ANGVEL] = (angvel.0.length() / MAX_ANGVEL).clamp(0.0, 1.0);
             inputs[IN_HEADING] = (rotation * Vec3::Z).y.clamp(-1.0, 1.0);
-            inputs[IN_SMELL_PREY] = proximity(smell_prey, smell_r);
-            inputs[IN_SMELL_THREAT] = proximity(smell_threat, smell_r);
-            let touch_p = proximity(touch_dist, touch_r);
-            inputs[IN_TOUCH] = if touch_threat { -touch_p } else { touch_p };
-            // 눈: 발현된 눈마다 입력 1개 = 먹이(+) − 천적(−)
+            inputs[IN_SMELL] = proximity(smell_dist, smell_r);
+            inputs[IN_TOUCH] = proximity(touch_dist, touch_r);
+            // 눈: 발현된 눈마다 RGB 3채널 = 가장 가까운 셀의 색 × 근접도. 망이 색→적/먹이를 학습.
             for k in 0..n_eyes {
-                inputs[CORE_INPUTS + k] =
-                    proximity(eye_prey[k], eye_range[k]) - proximity(eye_threat[k], eye_range[k]);
+                let p = proximity(eye_dist[k], eye_range[k]);
+                let base = CORE_INPUTS + EYE_CHANNELS * k;
+                inputs[base] = eye_color[k].x * p;
+                inputs[base + 1] = eye_color[k].y * p;
+                inputs[base + 2] = eye_color[k].z * p;
             }
 
             brain.think(&dna.brain, inputs);

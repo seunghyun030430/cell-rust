@@ -1,7 +1,9 @@
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 
-use crate::brain::{self, Brain, CORE_INPUTS, FIXED_OUTPUTS, MAX_EYES, N_HIDDEN};
+use crate::brain::{
+    self, input_count, Brain, CORE_INPUTS, EYE_CHANNELS, FIXED_OUTPUTS, MAX_EYES, N_HIDDEN,
+};
 use crate::cell::Cell;
 use crate::config::MAX_CILIA;
 use crate::dna::Dna;
@@ -103,15 +105,19 @@ fn node_label(layer: usize, index: usize, n_out: usize) -> String {
         "light 빛",
         "temp 수온",
         "speed 이동속도",
-        "smell prey 후각:먹이",
-        "smell threat 후각:천적",
+        "smell 후각:근접",
         "touch 촉각",
         "angvel 각속도",
         "heading 전방기울기",
     ];
     match layer {
         0 if index < CORE_INPUTS => CORE[index].to_string(),
-        0 => format!("eye {} 눈", index - CORE_INPUTS),
+        0 => {
+            // 눈마다 RGB 3채널 (R=이빨, G=광합성, B=빨판)
+            let off = index - CORE_INPUTS;
+            let ch = ["R(이빨)", "G(광합)", "B(빨판)"][off % EYE_CHANNELS];
+            format!("eye {} {}", off / EYE_CHANNELS, ch)
+        }
         1 => "hidden 은닉뉴런".to_string(),
         _ if index + 2 == n_out => "attack 공격의지".to_string(),
         _ if index + 1 == n_out => "reproduce 번식의지".to_string(),
@@ -148,7 +154,7 @@ pub(super) fn draw_neural_net(
         return;
     };
     let n_eyes = dna.eyes.len();
-    let n_in = CORE_INPUTS + n_eyes;
+    let n_in = input_count(n_eyes);
     let n_out = brain.output.len();
     let stride = brain::w1_stride(n_eyes);
 
@@ -207,7 +213,7 @@ pub(super) fn setup_neural_ui(mut commands: Commands) {
     ));
     // 입력 노드는 최대치(코어 + 최대 눈 수)만큼 미리 만들어 두고, 눈 수에 맞춰 보여준다
     for (layer, n) in [
-        (0u8, CORE_INPUTS + MAX_EYES),
+        (0u8, CORE_INPUTS + EYE_CHANNELS * MAX_EYES),
         (1, N_HIDDEN),
         (2, FIXED_OUTPUTS + MAX_CILIA * brain::MODES_PER_CILIUM),
     ] {
@@ -333,7 +339,7 @@ pub(super) fn update_neural_ui(
     }
     let cursor = window.cursor_position();
     let mut hovered: Option<(usize, usize)> = None;
-    let n_in = CORE_INPUTS + dna.eyes.len();
+    let n_in = input_count(dna.eyes.len());
     let n_out = brain.output.len();
 
     for (node, mut style, mut bg, mut vis) in nodes.iter_mut() {
