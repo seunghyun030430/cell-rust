@@ -40,8 +40,9 @@ fn drive_sim(world: &mut World) {
 
 fn main() {
     App::new()
-        // 드물게 '이미 despawn된 엔티티에 명령' 레이스가 나도 시뮬 전체가 죽지 않도록,
-        // 명령/시스템 에러를 패닉 대신 경고 로그로 처리한다(시뮬 지속). 자주 뜨면 진짜 버그 신호.
+        // 안전망: 만일의 명령 레이스에도 시뮬이 죽지 않게 패닉 대신 경고로 처리한다.
+        // 정상 동작에선 안 뜬다 — 부속 LOD 를 sim 이후(SimSet::Ui)로 순서 고정해 고아/레이스를
+        // 애초에 만들지 않기 때문(이게 근본 해법). 경고가 뜨면 순서 가정이 깨졌다는 신호.
         .set_error_handler(bevy::ecs::error::warn)
         .insert_resource(ClearColor(Color::srgb(0.012, 0.06, 0.12)))
         .add_plugins(DefaultPlugins.set(WindowPlugin {

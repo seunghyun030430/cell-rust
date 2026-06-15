@@ -500,6 +500,8 @@ impl Plugin for CellPlugin {
                 SimStep,
                 (metabolism, hebbian_learning).chain().in_set(SimSet::Life),
             )
-            .add_systems(Update, (animate_cilia, appendage_lod));
+            // 부속 LOD·애니메이션은 sim(drive_sim) 이후에 돌도록 SimSet::Ui 에 둔다 — 그래야
+            // appendage_lod 의 with_children 이 '이번 틱을 살아남은 셀'에만 붙어 고아가 안 생긴다.
+            .add_systems(Update, (animate_cilia, appendage_lod).in_set(SimSet::Ui));
     }
 }
