@@ -32,8 +32,17 @@ pub const TEMP_SURFACE: f32 = 0.95;
 pub const TEMP_BOTTOM: f32 = 0.05;
 
 // ---------- 에너지 / 대사 ----------
-/// 광합성 에너지 생산 계수
+/// 광합성 생산 계수. 빛은 '노출 표면적'(∝ radius²)으로만 모인다 — 약한 태양 플럭스가 상한.
 pub const PHOTO_RATE: f32 = 6.0;
+/// 정주성(basking) 제약: 헤엄칠수록(exertion) 광합성 효율이 급락. income ×= 1/(1+이값×exertion).
+/// 움직이는(=동물형) 개체는 빛을 거의 못 모은다 — 실제 진화에서 동물이 광합성을 버린 핵심 이유.
+pub const PHOTO_MOTION_PENALTY: f32 = 1.5;
+/// 불투명 조직 제약: 이빨+강도(armor)에 투자할수록 엽록 조직이 빛에 가려진다.
+/// income ×= max(0, 1 − 이값×(teeth+hardness)). 무장 포식자는 광합성이 거의 0이 된다.
+pub const PHOTO_OPACITY_COEF: f32 = 0.5;
+/// 부피(질량 ∝ radius³) 기초대사 계수 — 몸이 커지면 채광(표면적 ∝ r²)으로 감당 못 할 만큼
+/// 수요(r³)가 늘어난다. 큰 몸은 빛만으로 못 살아 포식으로 내몰린다(표면적 vs 부피 법칙).
+pub const BODY_BASAL_COST: f32 = 0.5;
 /// 포식 시 살점 에너지 계수 (반지름² 비례)
 pub const MEAT_VALUE: f32 = 30.0;
 /// 포식 에너지 흡수 효율

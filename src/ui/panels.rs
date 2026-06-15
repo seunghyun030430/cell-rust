@@ -14,7 +14,7 @@ use super::bars::spawn_bar;
 use super::charts::{self, CHART_H, CHART_W, StatsChartSlot};
 use super::hit::{cursor_in_rect, ui_node_rect};
 use super::metrics::Metric;
-use super::neural::{HUD_BH, HUD_BW, NeuralHud, NeuralHudSlot};
+use super::neural::{HUD_BH, HUD_BW, NeuralHudSlot};
 use super::theme;
 
 #[derive(Resource, Clone, Copy, PartialEq, Eq)]
@@ -100,20 +100,6 @@ pub(super) struct CellDetailMenuText;
 
 #[derive(Component)]
 pub(super) struct CellPreviewSlot;
-
-#[derive(Component)]
-pub(super) struct CellPreviewBody;
-
-#[derive(Component)]
-pub(super) struct CellPreviewFront;
-
-/// 몸체 뒤에 깔리는 드롭 섀도(입체감)
-#[derive(Component)]
-pub(super) struct CellPreviewShadow;
-
-/// 몸체 좌상단 스페큘러 하이라이트(구체처럼 보이게)
-#[derive(Component)]
-pub(super) struct CellPreviewHighlight;
 
 #[derive(Component)]
 pub(super) struct RightPanelScroll;
@@ -319,52 +305,7 @@ pub(super) fn setup_ui(mut commands: Commands) {
                     },
                     BackgroundColor(theme::PANEL_INSET_BG),
                     DetailOnly,
-                ))
-                .with_children(|preview| {
-                    // 스폰 순서 = z순서(뒤→앞): 그림자 → 몸체 → 하이라이트 → 전방 표식
-                    preview.spawn((
-                        CellPreviewShadow,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            border_radius: BorderRadius::MAX,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
-                        Visibility::Hidden,
-                    ));
-                    preview.spawn((
-                        CellPreviewBody,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            border_radius: BorderRadius::MAX,
-                            ..default()
-                        },
-                        BackgroundColor(Color::NONE),
-                        Visibility::Hidden,
-                    ));
-                    preview.spawn((
-                        CellPreviewHighlight,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            border_radius: BorderRadius::MAX,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.22)),
-                        Visibility::Hidden,
-                    ));
-                    preview.spawn((
-                        CellPreviewFront,
-                        Node {
-                            position_type: PositionType::Absolute,
-                            width: Val::Px(8.0),
-                            height: Val::Px(8.0),
-                            border_radius: BorderRadius::MAX,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(1.0, 0.95, 0.35)),
-                        Visibility::Hidden,
-                    ));
-                });
+                ));
                 p.spawn((
                     Text::new("state"),
                     TextFont {
@@ -715,219 +656,11 @@ pub(super) fn update_info_text(
     );
 }
 
-#[allow(clippy::type_complexity)]
-pub(super) fn update_cell_preview_nodes(
-    selection: Res<Selection>,
-    time: Res<Time>,
-    cells: Query<(&Dna, &Cell)>,
-    mut body: Query<(&mut Node, &mut BackgroundColor, &mut Visibility), With<CellPreviewBody>>,
-    mut front: Query<
-        (&mut Node, &mut Visibility),
-        (With<CellPreviewFront>, Without<CellPreviewBody>),
-    >,
-    mut shadow: Query<
-        (&mut Node, &mut Visibility),
-        (
-            With<CellPreviewShadow>,
-            Without<CellPreviewBody>,
-            Without<CellPreviewFront>,
-        ),
-    >,
-    mut highlight: Query<
-        (&mut Node, &mut Visibility),
-        (
-            With<CellPreviewHighlight>,
-            Without<CellPreviewBody>,
-            Without<CellPreviewFront>,
-            Without<CellPreviewShadow>,
-        ),
-    >,
-) {
-    let Ok((mut body_node, mut body_bg, mut body_vis)) = body.single_mut() else {
-        return;
-    };
-    let Ok((mut front_node, mut front_vis)) = front.single_mut() else {
-        return;
-    };
-    let Ok((mut shadow_node, mut shadow_vis)) = shadow.single_mut() else {
-        return;
-    };
-    let Ok((mut hi_node, mut hi_vis)) = highlight.single_mut() else {
-        return;
-    };
-
-    let visible = selection.0.and_then(|e| cells.get(e).ok());
-    let Some((dna, cell)) = visible else {
-        *body_vis = Visibility::Hidden;
-        *front_vis = Visibility::Hidden;
-        *shadow_vis = Visibility::Hidden;
-        *hi_vis = Visibility::Hidden;
-        return;
-    };
-
-    let diameter = (44.0 + 64.0 * (cell.radius(dna) / 1.6).clamp(0.0, 1.0))
-        .min(PREVIEW_H * 0.72)
-        .min(PREVIEW_W * 0.56);
-    let center = Vec2::new(PREVIEW_W * 0.5, PREVIEW_H * 0.5 + 4.0);
-
-    // 드롭 섀도: 몸체와 같은 크기, 우하단으로 살짝 밀어 입체감을 준다
-    shadow_node.left = Val::Px(center.x - diameter * 0.5 + 4.0);
-    shadow_node.top = Val::Px(center.y - diameter * 0.5 + 6.0);
-    shadow_node.width = Val::Px(diameter);
-    shadow_node.height = Val::Px(diameter);
-    *shadow_vis = Visibility::Visible;
-
-    body_node.left = Val::Px(center.x - diameter * 0.5);
-    body_node.top = Val::Px(center.y - diameter * 0.5);
-    body_node.width = Val::Px(diameter);
-    body_node.height = Val::Px(diameter);
-    *body_bg = BackgroundColor(dna.color());
-    *body_vis = Visibility::Visible;
-
-    // 좌상단 스페큘러 하이라이트: 광원을 암시해 구체처럼 보이게
-    let hi_d = diameter * 0.42;
-    hi_node.left = Val::Px(center.x - diameter * 0.20 - hi_d * 0.5);
-    hi_node.top = Val::Px(center.y - diameter * 0.22 - hi_d * 0.5);
-    hi_node.width = Val::Px(hi_d);
-    hi_node.height = Val::Px(hi_d);
-    *hi_vis = Visibility::Visible;
-
-    let angle = time.elapsed_secs() * 0.45;
-    let r = diameter * 0.34;
-    let dot = Vec2::new(angle.sin() * r, -angle.cos() * r);
-    front_node.left = Val::Px(center.x + dot.x - 4.0);
-    front_node.top = Val::Px(center.y + dot.y - 4.0);
-    *front_vis = Visibility::Visible;
-}
-
-pub(super) fn draw_cell_preview(
-    state: Res<CellListState>,
-    selection: Res<Selection>,
-    time: Res<Time>,
-    window: Single<&Window>,
-    cells: Query<(&Dna, &Cell)>,
-    slot: Query<(&ComputedNode, &UiGlobalTransform), With<CellPreviewSlot>>,
-    panel: Query<(&ComputedNode, &UiGlobalTransform), With<RightPanelScroll>>,
-    mut gizmos: Gizmos<NeuralHud>,
-) {
-    if state.view != CellDetailView::Detail {
-        return;
-    }
-    let Some(entity) = selection.0 else { return };
-    let Ok((dna, cell)) = cells.get(entity) else {
-        return;
-    };
-    let Some(rect) = preview_rect(&slot, &panel) else {
-        return;
-    };
-
-    let (w, h) = (window.width(), window.height());
-    let to_world = |p: Vec2| Vec2::new(p.x - w * 0.5, h * 0.5 - p.y);
-    let center = Vec2::new(
-        (rect.min.x + rect.max.x) * 0.5,
-        (rect.min.y + rect.max.y) * 0.5 + 4.0,
-    );
-    let radius_px = (22.0 + 32.0 * (cell.radius(dna) / 1.6).clamp(0.0, 1.0))
-        .min(rect.height() * 0.35)
-        .min(rect.width() * 0.28);
-    let rot = Quat::from_rotation_y(time.elapsed_secs() * 0.45)
-        * Quat::from_rotation_x(0.35)
-        * Quat::from_rotation_z(0.15);
-
-    let frame = Color::srgba(0.45, 0.75, 0.9, 0.45);
-    for k in 0..4 {
-        let corners = [
-            Vec2::new(rect.min.x, rect.min.y),
-            Vec2::new(rect.max.x, rect.min.y),
-            Vec2::new(rect.max.x, rect.max.y),
-            Vec2::new(rect.min.x, rect.max.y),
-        ];
-        gizmos.line_2d(to_world(corners[k]), to_world(corners[(k + 1) % 4]), frame);
-    }
-
-    let body = dna.color();
-    gizmos.circle_2d(
-        Isometry2d::new(to_world(center), Rot2::default()),
-        radius_px,
-        body,
-    );
-    gizmos.circle_2d(
-        Isometry2d::new(to_world(center), Rot2::default()),
-        radius_px * 0.72,
-        Color::srgba(1.0, 1.0, 1.0, 0.12),
-    );
-
-    let front = rot * Vec3::Z;
-    let front_p = project_preview(front.normalize_or(Vec3::Z), center, radius_px);
-    gizmos.line_2d(
-        to_world(center),
-        to_world(front_p),
-        Color::srgba(1.0, 0.95, 0.35, 0.75),
-    );
-
-    if dna.teeth > 0.2 {
-        let n = (1.0 + 5.0 * dna.teeth) as usize;
-        for i in 0..n {
-            let a = i as f32 / n as f32 * std::f32::consts::TAU;
-            let local =
-                (Vec3::Z * 0.82 + (Vec3::X * a.cos() + Vec3::Y * a.sin()) * 0.35).normalize();
-            let dir = rot * local;
-            if dir.z < -0.15 {
-                continue;
-            }
-            let base = project_preview(dir, center, radius_px * 0.92);
-            let tip = project_preview(dir, center, radius_px * (1.1 + 0.28 * dna.teeth));
-            gizmos.line_2d(
-                to_world(base),
-                to_world(tip),
-                Color::srgba(0.95, 0.95, 0.88, 0.9),
-            );
-        }
-    }
-
-    for c in &dna.cilia {
-        let pos = rot * c.pos.normalize_or(Vec3::Z);
-        let fwd = rot * c.fwd.normalize_or(Vec3::Z);
-        let trans = rot * c.trans.normalize_or(Vec3::X);
-        let root = project_preview(pos, center, radius_px);
-        let fwd_tip = project_preview(pos + fwd * (0.22 + 0.35 * c.power), center, radius_px);
-        let trans_tip = project_preview(pos + trans * (0.14 + 0.24 * c.power), center, radius_px);
-        let alpha = if pos.z >= 0.0 { 0.85 } else { 0.35 };
-        gizmos.line_2d(
-            to_world(root),
-            to_world(fwd_tip),
-            Color::srgba(0.35, 0.95, 1.0, alpha),
-        );
-        gizmos.line_2d(
-            to_world(root),
-            to_world(trans_tip),
-            Color::srgba(0.75, 0.55, 1.0, alpha * 0.8),
-        );
-        gizmos.circle_2d(
-            Isometry2d::new(to_world(root), Rot2::default()),
-            (2.0 + 2.0 * c.power).min(4.0),
-            Color::srgba(0.85, 1.0, 1.0, alpha),
-        );
-    }
-}
-
 // 우측 패널 슬롯/스크롤 크기.
 const PREVIEW_W: f32 = 212.0;
 const PREVIEW_H: f32 = 138.0;
 const SCROLL_LINE_PX: f32 = 21.0;
 const CELL_LIST_LIMIT: usize = 24;
-
-fn preview_rect(
-    slot: &Query<(&ComputedNode, &UiGlobalTransform), With<CellPreviewSlot>>,
-    _panel: &Query<(&ComputedNode, &UiGlobalTransform), With<RightPanelScroll>>,
-) -> Option<Rect> {
-    let (slot_node, slot_transform) = slot.single().ok()?;
-    Some(ui_node_rect(slot_node, slot_transform))
-}
-
-fn project_preview(v: Vec3, center: Vec2, scale: f32) -> Vec2 {
-    center + Vec2::new(v.x, -v.y) * scale
-}
 
 /// 커서가 어느 UI 패널 위에 있는지 매 프레임 갱신 → 카메라가 패널 위 스크롤(줌)을 무시한다.
 pub(super) fn track_cursor_over_ui(

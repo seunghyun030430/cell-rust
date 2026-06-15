@@ -5,6 +5,11 @@ use bevy::prelude::*;
 
 use crate::config::*;
 
+/// 메인 월드 카메라 표식. 프리뷰용 `Camera3d`(ui::preview)가 추가된 뒤로 `Single<.., With<Camera3d>>`
+/// 가 "정확히 1개"를 잃어 조용히 멈췄다 — 이 마커로 메인 카메라만 콕 집는다.
+#[derive(Component)]
+pub struct MainCamera;
+
 #[derive(Resource)]
 pub struct OrbitCamera {
     pub focus: Vec3,
@@ -27,6 +32,7 @@ impl Default for OrbitCamera {
 fn setup_camera(mut commands: Commands, orbit: Res<OrbitCamera>) {
     commands.spawn((
         Camera3d::default(),
+        MainCamera,
         Transform::from_translation(orbit.camera_position()).looking_at(orbit.focus, Vec3::Y),
         DistanceFog {
             color: Color::srgb(0.02, 0.10, 0.18),
@@ -53,12 +59,13 @@ fn control_camera(
     mouse_scroll: Res<AccumulatedMouseScroll>,
     over_ui: Res<crate::ui::CursorOverUi>,
     mut orbit: ResMut<OrbitCamera>,
-    mut camera: Single<&mut Transform, With<Camera3d>>,
+    mut camera: Single<&mut Transform, With<MainCamera>>,
 ) {
     let dt = real_time.delta_secs();
 
-    // 좌클릭 드래그: 회전 (제자리 클릭은 ui::pick_cell 이 선택으로 처리)
-    if buttons.pressed(MouseButton::Left) {
+    // 좌클릭 드래그: 회전 (제자리 클릭은 ui::pick_cell 이 선택으로 처리).
+    // 커서가 패널 위면 회전하지 않는다 — 프리뷰 드래그(ui::update_preview)가 가로채게.
+    if buttons.pressed(MouseButton::Left) && !over_ui.0 {
         orbit.yaw -= mouse_motion.delta.x * 0.005;
         orbit.pitch =
             (orbit.pitch - mouse_motion.delta.y * 0.005).clamp(-1.5, 1.5);

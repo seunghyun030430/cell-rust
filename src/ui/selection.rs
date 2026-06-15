@@ -13,7 +13,7 @@ pub(super) fn pick_cell(
     motion: Res<AccumulatedMouseMotion>,
     mut drag: Local<f32>,
     window: Single<&Window>,
-    camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera: Single<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
     cells: Query<(Entity, &Transform), With<Cell>>,
     panel: Query<(&ComputedNode, &UiGlobalTransform), With<RightPanelScroll>>,
     mut selection: ResMut<Selection>,

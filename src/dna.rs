@@ -52,6 +52,10 @@ pub struct Dna {
     pub speed: f32,
     /// 체밀도 (0=물보다 가벼워 떠오름, 1=무거워 가라앉음)
     pub density: f32,
+    /// 체형: 납작함 (0=구형 → 1=원반/동전형). Y축을 누르고 X·Z를 넓혀 표면적↑(광합성 유리).
+    pub flatness: f32,
+    /// 체형: 길쭉함 (0=구형 → 1=막대/캡슐형). Z축을 늘인 축대칭 유선형.
+    pub elongation: f32,
     /// 광합성 능력 — 생산자 형질 (빛이 있어야 작동)
     pub photosynthesis: f32,
     /// 이빨 — 깨무는 힘(강도 이하의 몸·무기물을 부순다)
@@ -99,6 +103,8 @@ impl Dna {
             size: rng.random(),
             speed: rng.random(),
             density: rng.random(),
+            flatness: rng.random(),
+            elongation: rng.random(),
             cilia,
             photosynthesis: rng.random(),
             teeth: rng.random(),
@@ -128,6 +134,8 @@ impl Dna {
             &mut child.size,
             &mut child.speed,
             &mut child.density,
+            &mut child.flatness,
+            &mut child.elongation,
             &mut child.photosynthesis,
             &mut child.teeth,
             &mut child.hardness,
@@ -227,6 +235,27 @@ impl Dna {
         0.4 + 1.2 * self.size
     }
 
+    /// 체형 축 배율 (부피 보존, 세 축의 곱 = 1). 구형이 (1,1,1).
+    /// flatness가 Y를 누르고 X·Z를 넓혀 원반(동전)을, elongation이 Z를 늘여 막대(캡슐)를 만든다.
+    /// 곱을 1로 정규화하므로 부피(∝ radius³)는 형태와 무관하게 보존된다 — 용량·기초대사 불변.
+    pub fn body_axes_unit(&self) -> Vec3 {
+        let (e, f) = (self.elongation, self.flatness);
+        let ax = (1.0 - 0.4 * e) * (1.0 + 0.5 * f);
+        let ay = (1.0 - 0.4 * e) * (1.0 - 0.8 * f);
+        let az = (1.0 + 2.5 * e) * (1.0 + 0.5 * f);
+        let g = (ax * ay * az).cbrt().max(1e-4);
+        Vec3::new(ax / g, ay / g, az / g)
+    }
+
+    /// 광합성 표면적 계수 (구형=1.0, 동전형≈2.0, 캡슐형≈1.4). 부피가 같아도 납작할수록
+    /// 빛 받는 표면이 넓다 → 동전형이 최강 생산자. (Thomsen 타원체 표면적 근사 S/4π)
+    pub fn photo_surface_factor(&self) -> f32 {
+        let a = self.body_axes_unit();
+        let p = 1.6075_f32;
+        let (ap, bp, cp) = (a.x.powf(p), a.y.powf(p), a.z.powf(p));
+        ((ap * bp + ap * cp + bp * cp) / 3.0).powf(1.0 / p)
+    }
+
     /// 에너지 최대 용량
     pub fn energy_capacity(&self) -> f32 {
         40.0 + 160.0 * self.size
@@ -254,7 +283,9 @@ impl Dna {
 
     /// 형질 유지비 (에너지/초). 감각·신경망 모두 비용이 있어 "입력이 많다고 무조건 이득"이 아니다.
     pub fn maintenance(&self) -> f32 {
-        0.2 + 0.4 * self.size
+        // 몸 크기 비용은 대부분 부피 기초대사(BODY_BASAL_COST·r³, metabolism)로 옮겼다.
+        // 여기 선형항은 소형 조직 유지의 잔여분만 둔다(이중계상 방지).
+        0.2 + 0.2 * self.size
             + 0.6 * self.teeth
             + HARDNESS_COST_COEF * self.hardness // 강도(armor) 조직
             + MOUTH_COST_COEF * self.mouth.size  // 입 조직
@@ -264,7 +295,7 @@ impl Dna {
             + 0.1 * self.touch
             + 0.3 * self.speed
             + 0.3 * self.cilia_power() // 섬모 조직
-            + 0.08 * self.photosynthesis
+            + 0.15 * self.photosynthesis // 엽록 조직 유지비(공짜가 아니게)
             + NEURAL_COST_PER_WEIGHT * self.brain.weight_count() as f32 // 신경 조직(W1+W2)
             + LEARN_COST_COEF * self.learn_rate // 가소성(학습) 비용
     }

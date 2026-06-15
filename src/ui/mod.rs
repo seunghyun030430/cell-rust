@@ -10,6 +10,7 @@ mod hit;
 mod metrics;
 mod neural;
 mod panels;
+mod preview;
 mod selection;
 mod theme;
 
@@ -26,10 +27,10 @@ use neural::{
     update_neural_slot_display, update_neural_ui,
 };
 use panels::{
-    CellListState, cell_list_filter_keys, draw_cell_preview, scroll_right_panel, setup_ui,
-    track_cursor_over_ui, update_cell_detail_menu, update_cell_list_text,
-    update_cell_preview_nodes, update_info_text, update_stats_text,
+    CellListState, cell_list_filter_keys, scroll_right_panel, setup_ui, track_cursor_over_ui,
+    update_cell_detail_menu, update_cell_list_text, update_info_text, update_stats_text,
 };
+use preview::{setup_preview, update_preview};
 use selection::{highlight_selected, pick_cell};
 use theme::style_buttons;
 
@@ -81,6 +82,7 @@ impl Plugin for UiPlugin {
                     setup_neural_ui,
                 ),
             )
+            .add_systems(Startup, setup_preview.after(setup_ui))
             .add_systems(
                 Update,
                 (
@@ -97,8 +99,7 @@ impl Plugin for UiPlugin {
                     update_info_text,
                     update_bars,
                     highlight_selected,
-                    update_cell_preview_nodes,
-                    draw_cell_preview,
+                    update_preview,
                     draw_vision_debug,
                     update_neural_slot_display,
 

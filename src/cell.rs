@@ -2,7 +2,7 @@
 //! 내부 상태(에너지/배고픔/성장/나이)와 대사를 담당한다.
 //! 이빨·섬모 같은 형질은 몸에 붙은 자식 메시로 실제로 보인다.
 
-use bevy::camera::visibility::VisibilityRange;
+use bevy::camera::visibility::{RenderLayers, VisibilityRange};
 use bevy::prelude::*;
 use rand::Rng;
 use std::collections::HashMap;
@@ -132,6 +132,9 @@ pub fn spawn_cell(
 ) -> Entity {
     let cell = Cell::new(&dna, generation, energy_ratio);
     let radius = cell.radius(&dna);
+    // 체형 타원체는 '몸체 메시 자식'에만 비균일 스케일로 건다(아래). 부모(셀 엔티티)는 성장만
+    // 반영하는 균일 스케일(radius) — 그래야 부속기관(이빨·섬모) 자식이 함께 늘어나지 않는다.
+    let axes = dna.body_axes_unit(); // dna 가 spawn 으로 move 되기 전에 계산
     let material = body_material(cache, materials, dna.color());
     let brain = Brain::new(&dna.brain, dna.eyes.len());
 
@@ -144,10 +147,18 @@ pub fn spawn_cell(
             brain,
             crate::physics::Velocity::default(),
             crate::physics::AngularVelocity::default(),
-            Mesh3d(assets.sphere.clone()),
-            MeshMaterial3d(material),
+            Visibility::default(),
             Transform::from_translation(position).with_scale(Vec3::splat(radius)),
         ))
+        .with_children(|p| {
+            // 몸체: 구체 메시를 체형 타원체로 늘린다(이 자식만 비균일 스케일). 항상 보인다.
+            p.spawn((
+                BodyMesh,
+                Mesh3d(assets.sphere.clone()),
+                MeshMaterial3d(material),
+                Transform::from_scale(axes),
+            ));
+        })
         .id()
 }
 
@@ -160,17 +171,20 @@ pub struct Cilium {
 
 /// 입(섭취 부위) 표식 + 이빨(입 둘레 원뿔) + 섬모(부착 방향마다 가는 막대)를 형질에 맞춰 붙인다.
 /// cilia = [(부착 방향, 파워)] — 파워가 셀수록 길고 굵게 그린다.
-fn spawn_appendages(
+pub(crate) fn spawn_appendages(
     p: &mut ChildSpawnerCommands,
     assets: &CellAssets,
+    axes: Vec3, // 체형 축 배율 — 부착 '위치'만 타원체 표면으로 옮긴다(메시 크기는 균일 유지)
     teeth: f32,
     mouth_dir: Vec3,
     mouth_size: f32,
     cilia: &[(Vec3, Vec3, Vec3, f32)], // (부착위치 pos, 전방 fwd, 횡 trans, 파워)
+    layers: RenderLayers,              // 렌더 레이어 — 월드(0) 또는 프리뷰(2)에 같은 코드 재사용
 ) {
     // 원거리 개체에선 부속기관을 컬링(LOD). 카메라 거리가 APPENDAGE_LOD_DIST 를 넘으면
     // 엔진이 자동으로 그리지 않는다 — 섬모 2가닥×다수로 늘어난 메시를 줌아웃 시 절약.
-    let lod = || VisibilityRange::abrupt(0.0, APPENDAGE_LOD_DIST);
+    // 레이어도 함께 묶어 각 부속기관에 부여한다(중첩 튜플도 Bundle).
+    let lod = || (VisibilityRange::abrupt(0.0, APPENDAGE_LOD_DIST), layers.clone());
 
     // 입: 부착 방향에 어두운 구체로 표시. 크기가 클수록 큰 먹이를 삼킨다.
     let mouth_dir = mouth_dir.normalize_or(Vec3::Z);
@@ -179,7 +193,7 @@ fn spawn_appendages(
         Mesh3d(assets.sphere.clone()),
         MeshMaterial3d(assets.mouth_mat.clone()),
         Transform {
-            translation: mouth_dir * 0.92,
+            translation: mouth_dir * 0.92 * axes,
             scale: Vec3::splat(gape),
             ..default()
         },
@@ -202,7 +216,7 @@ fn spawn_appendages(
                 Mesh3d(assets.cone.clone()),
                 MeshMaterial3d(assets.tooth_mat.clone()),
                 Transform {
-                    translation: dir * 1.05,
+                    translation: dir * 1.05 * axes,
                     rotation: Quat::from_rotation_arc(Vec3::Y, dir),
                     scale: Vec3::new(0.14, len, 0.14),
                 },
@@ -222,7 +236,7 @@ fn spawn_appendages(
             Mesh3d(assets.cylinder.clone()),
             MeshMaterial3d(assets.cilia_mat.clone()),
             Transform {
-                translation: pos,
+                translation: pos * axes,
                 rotation: fwd_rot,
                 scale: Vec3::new(thick, 0.3 + 0.7 * power, thick),
             },
@@ -239,7 +253,7 @@ fn spawn_appendages(
             Mesh3d(assets.cylinder.clone()),
             MeshMaterial3d(assets.cilia_mat.clone()),
             Transform {
-                translation: pos,
+                translation: pos * axes,
                 rotation: trans_rot,
                 scale: Vec3::new(thick * 0.8, 0.18 + 0.4 * power, thick * 0.8),
             },
@@ -334,16 +348,26 @@ fn metabolism(time: Res<Time>, mut cells: Query<(&Transform, &Dna, &mut Cell)>) 
         let temp = temperature_at(y);
         let radius = cell.radius(dna);
 
-        // 수입: 광합성 (빛 × 채집 단면적)
-        let income = dna.photosynthesis * light * radius * PHOTO_RATE;
+        // 수입: 광합성. 빛은 '노출 표면적'(∝ radius²)으로만 모이고(약한 태양 플럭스가 상한),
+        // 헤엄치면(basking 불가)·이빨/강도 같은 불투명 조직에 투자하면 효율이 급락한다.
+        // → 크고·빠르고·무장한 '동물'일수록 광합성이 무력해진다(실제 진화에서 동물이 버린 이유).
+        // 표면적: 같은 부피라도 납작할수록(동전형) 빛 받는 면이 넓다(photo_surface_factor).
+        let area = radius * radius * dna.photo_surface_factor();
+        let basking = 1.0 / (1.0 + PHOTO_MOTION_PENALTY * cell.exertion);
+        let translucency = (1.0 - PHOTO_OPACITY_COEF * (dna.teeth + dna.hardness)).max(0.0);
+        let income = dna.photosynthesis * light * area * basking * translucency * PHOTO_RATE;
 
-        // 지출: 형질 유지비 × 온도 대사율 + 온도 스트레스 + 유영 비용
+        // 지출: (형질 유지비 + 부피 기초대사) × 온도 대사율 + 온도 스트레스 + 유영 비용.
+        // 기초대사는 질량(∝ radius³)에 비례 — 채광은 r²로 늘지만 수요는 r³로 늘어,
+        // 큰 몸은 빛만으로 못 산다(표면적 vs 부피 법칙) → 포식·섭취로 내몰린다.
         let temp_metabolism = 0.4 + 0.8 * temp; // 따뜻할수록 대사 빠름
         let temp_stress = (temp - dna.preferred_temp).abs() * 0.8;
+        let basal = BODY_BASAL_COST * radius * radius * radius;
         // 유영 비용은 섬모 총 출력에 비례 (출력이 셀수록 에너지 소모↑)
         let swim_cost = cell.exertion * (0.3 + dna.size) * 0.6;
         let grow_cost = if cell.growth < 1.0 { 0.25 } else { 0.0 };
-        let expense = dna.maintenance() * temp_metabolism + temp_stress + swim_cost + grow_cost;
+        let expense =
+            (dna.maintenance() + basal) * temp_metabolism + temp_stress + swim_cost + grow_cost;
 
         cell.energy = (cell.energy + (income - expense) * dt).min(cell.capacity);
 
@@ -393,6 +417,11 @@ fn animate_cilia(
     }
 }
 
+/// 몸체(타원체) 메시 자식의 표식. 부모는 균일 스케일이고 이 자식만 비균일 체형 스케일을
+/// 가진다 → 부속기관(다른 자식)은 안 늘어난다. appendage LOD despawn 시 이건 건드리지 않는다.
+#[derive(Component)]
+struct BodyMesh;
+
 /// 부속기관 자식 엔티티가 현재 스폰돼 있는 셀의 표식.
 #[derive(Component)]
 struct HasAppendages;
@@ -407,7 +436,7 @@ const APPENDAGE_LOD_HYSTERESIS: f32 = 30.0;
 fn appendage_lod(
     mut commands: Commands,
     assets: Res<CellAssets>,
-    camera: Single<&GlobalTransform, With<Camera3d>>,
+    camera: Single<&GlobalTransform, With<crate::camera::MainCamera>>,
     cells: Query<
         (
             Entity,
@@ -418,6 +447,7 @@ fn appendage_lod(
         ),
         With<Cell>,
     >,
+    body_meshes: Query<(), With<BodyMesh>>,
 ) {
     let cam = camera.translation();
     let spawn_d2 = APPENDAGE_LOD_DIST * APPENDAGE_LOD_DIST;
@@ -430,16 +460,29 @@ fn appendage_lod(
                 .iter()
                 .map(|c| (c.pos, c.fwd, c.trans, c.power))
                 .collect();
+            let axes = dna.body_axes_unit();
             let (teeth, mouth_dir, mouth_size) = (dna.teeth, dna.mouth_dir(), dna.mouth.size);
             commands
                 .entity(entity)
                 .insert(HasAppendages)
                 .with_children(|p| {
-                    spawn_appendages(p, &assets, teeth, mouth_dir, mouth_size, &cilia);
+                    spawn_appendages(
+                        p,
+                        &assets,
+                        axes,
+                        teeth,
+                        mouth_dir,
+                        mouth_size,
+                        &cilia,
+                        RenderLayers::layer(0),
+                    );
                 });
         } else if has && d2 > despawn_d2 {
             if let Some(children) = children {
                 for &child in children {
+                    if body_meshes.contains(child) {
+                        continue; // 몸체 메시는 유지하고 부속기관만 제거
+                    }
                     commands.entity(child).despawn();
                 }
             }

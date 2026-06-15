@@ -98,7 +98,7 @@ fn movement(
             transform.rotation =
                 (Quat::from_scaled_axis(angvel.0 * dt) * transform.rotation).normalize();
         }
-        transform.scale = Vec3::splat(radius); // 성장 반영
+        transform.scale = Vec3::splat(radius); // 성장만 (체형 타원체는 몸체 메시 자식이 가짐)
     }
 }
 
