@@ -125,6 +125,7 @@ pub(super) fn cell_actions(
         CellAction::Focus => {
             if let Ok((_, t, _)) = cells.get(sel) {
                 orbit.focus = t.translation;
+                orbit.follow = Some(sel);
             }
         }
         CellAction::Clone => {

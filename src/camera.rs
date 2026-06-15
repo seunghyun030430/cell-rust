@@ -3,6 +3,7 @@
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 
+use crate::cell::Cell;
 use crate::config::*;
 
 /// 메인 월드 카메라 표식. 프리뷰용 `Camera3d`(ui::preview)가 추가된 뒤로 `Single<.., With<Camera3d>>`
@@ -16,6 +17,8 @@ pub struct OrbitCamera {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
+    /// 포커스 버튼으로 고정한 셀. WASD/R/F 패닝 전까지 매 프레임 focus를 맞춘다.
+    pub follow: Option<Entity>,
 }
 
 impl Default for OrbitCamera {
@@ -25,6 +28,7 @@ impl Default for OrbitCamera {
             yaw: 0.6,
             pitch: -0.35,
             distance: 380.0,
+            follow: None,
         }
     }
 }
@@ -60,8 +64,27 @@ fn control_camera(
     over_ui: Res<crate::ui::CursorOverUi>,
     mut orbit: ResMut<OrbitCamera>,
     mut camera: Single<&mut Transform, With<MainCamera>>,
+    cells: Query<&GlobalTransform, With<Cell>>,
 ) {
     let dt = real_time.delta_secs();
+
+    let user_panning = keys.pressed(KeyCode::KeyW)
+        || keys.pressed(KeyCode::KeyS)
+        || keys.pressed(KeyCode::KeyD)
+        || keys.pressed(KeyCode::KeyA)
+        || keys.pressed(KeyCode::KeyR)
+        || keys.pressed(KeyCode::KeyF);
+    if user_panning {
+        orbit.follow = None;
+    } else if let Some(entity) = orbit.follow {
+        match cells.get(entity) {
+            Ok(t) => {
+                orbit.focus = t.translation();
+                orbit.focus.y = orbit.focus.y.clamp(-DEPTH, 20.0);
+            }
+            Err(_) => orbit.follow = None,
+        }
+    }
 
     // 좌클릭 드래그: 회전 (제자리 클릭은 ui::pick_cell 이 선택으로 처리).
     // 커서가 패널 위면 회전하지 않는다 — 프리뷰 드래그(ui::update_preview)가 가로채게.
