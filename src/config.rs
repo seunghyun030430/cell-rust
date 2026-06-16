@@ -101,6 +101,16 @@ pub const MINERAL_PER_SPAWN: usize = 80;
 /// 굶어 죽는다 — 초반 먹이를 충분히 깔아 부트스트랩을 돕는다(이후엔 MINERAL_PER_SPAWN 로 유지).
 pub const INITIAL_MINERALS: usize = 6000;
 
+// ---------- 먹이 수직 거동 (food_drift) ----------
+// 부력은 약한 '경향'만 주고, 바다 상하 순환류(난류)가 먹이를 수층 전체로 섞는다.
+// (예전엔 부력만 강해 오래 두면 전부 수면/해저에 눌러붙어 중층이 비었다)
+/// 이 hardness 에서 중립 부력 — 이보다 무르면 뜨고, 단단하면 가라앉는 '경향'.
+pub const FOOD_NEUTRAL_HARDNESS: f32 = 0.2;
+/// 부력 세기(밀도차 → 상하 속도). 작을수록 약한 경향.
+pub const FOOD_BUOYANCY: f32 = 1.0;
+/// 상하 순환류(난류) 세기. **부력보다 커야** 먹이가 양 극단에 영구히 쌓이지 않고 섞인다.
+pub const FOOD_CURRENT: f32 = 0.8;
+
 // 무기물 3종 A/B/C: (반지름, 강도 hardness, 에너지). A→C 로 단단·크고 에너지↑.
 // 단단한 것(B/C)은 강한 이빨 힘이 있어야 부숴 먹을 수 있고, 큰 것은 큰 입이 필요하다.
 pub const MINERAL_KINDS: [(f32, f32, f32); 3] = [

@@ -162,16 +162,22 @@ fn spawn_minerals(
     }
 }
 
-/// 영양분의 수직 이동: 가벼운(무른) 것은 떠오르고 무거운(단단한) 것은 가라앉는다.
-/// 밀도 대용으로 hardness 를 쓴다(단단한 광물일수록 무겁다). 소실 없음 — 먹혀야 사라진다.
-/// vy>0 상승(수면쪽)·vy<0 하강. h=0(무른 A·사체)→+0.4 떠오름, h=0.85(C)→-1.8 가라앉음.
+/// 영양분의 수직 거동: 약한 부력(무른 건 위·단단한 건 아래 '경향') + 바다 상하 순환류(난류)가 섞는다.
+/// 예전엔 부력만 강해 오래 두면 전부 수면/해저에 눌러붙어 중층이 텅 비었다 — 순환류로 항상 섞이게 한다.
+/// 소실 없음(먹혀야 사라짐). 수면(-r)~해저(-DEPTH+r) 사이로 가둔다.
 fn food_drift(time: Res<Time>, mut food: Query<(&mut Transform, &Food)>) {
     let dt = time.delta_secs().min(MAX_DT);
+    let t = time.elapsed_secs();
     for (mut transform, f) in food.iter_mut() {
+        let p = transform.translation;
         let r = transform.scale.x;
-        let vy = 0.4 - f.hardness * 2.6;
-        // 수면(-r) ~ 해저(-DEPTH+r) 사이로 가둔다
-        transform.translation.y = (transform.translation.y + vy * dt).clamp(-DEPTH + r, -r);
+        // 부력: 중립 hardness 기준 위/아래 '경향'만 (약하게)
+        let buoyancy = (FOOD_NEUTRAL_HARDNESS - f.hardness) * FOOD_BUOYANCY;
+        // 상하 순환류: 위치·시간에 따라 오르내리는 큰 순환 셀(두 방향 사인) → 먹이를 수층 전체로 섞음
+        let current =
+            ((p.x * 0.018 + t * 0.27).sin() + (p.z * 0.021 - t * 0.19).sin()) * FOOD_CURRENT;
+        let vy = buoyancy + current;
+        transform.translation.y = (p.y + vy * dt).clamp(-DEPTH + r, -r);
     }
 }
 
