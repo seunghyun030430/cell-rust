@@ -3,9 +3,9 @@
 
 // ---------- 월드 (바다) ----------
 /// 바다 가로 반폭 (x: -HALF_X ~ +HALF_X)
-pub const HALF_X: f32 = 160.0;
+pub const HALF_X: f32 = 320.0;
 /// 바다 세로 반폭 (z)
-pub const HALF_Z: f32 = 160.0;
+pub const HALF_Z: f32 = 320.0;
 /// 바다 깊이 (y: -DEPTH ~ 0, 0이 수면)
 pub const DEPTH: f32 = 200.0;
 
@@ -90,12 +90,16 @@ pub const APPENDAGE_LOD_DIST: f32 = 150.0;
 pub const CORPSE_CHUNKS: usize = 8;
 /// 영양분 섭취 효율. 광합성 OFF 시 먹이가 유일 에너지원이라 1회 수익을 키운다(번식 잉여 확보).
 pub const NUTRIENT_EFFICIENCY: f32 = 1.0;
-/// 영양분 입자 총수 상한 (성능 보호). 광합성 OFF 시 무기물이 먹이사슬 기반이라 상향.
-pub const MAX_NUTRIENT: usize = 8000;
+/// 영양분 입자 총수 상한. 광합성 OFF + 4배 맵이라 밀도 확보 위해 상향(맵 4배 → 캡 4배).
+/// 주의: eat_food 가 먹이 수에 비례(O(food))하므로 고배속에서 버벅이면 설정 패널에서 생성률↓.
+pub const MAX_NUTRIENT: usize = 32000;
 /// 외부 무기질 생성 주기(초) — 월드 랜덤 좌표에 떨어진다
 pub const MINERAL_SPAWN_INTERVAL: f32 = 0.5;
 /// 한 주기에 생성하는 무기질 개수. 광합성 OFF 시 외부 먹이비가 유일한 에너지 기반이라 대폭 상향.
 pub const MINERAL_PER_SPAWN: usize = 80;
+/// 시작 시 미리 흩뿌리는 무기물 수. 빈 바다로 출발하면 초기 개체가 먹이 누적(80/0.5s)을 기다리다
+/// 굶어 죽는다 — 초반 먹이를 충분히 깔아 부트스트랩을 돕는다(이후엔 MINERAL_PER_SPAWN 로 유지).
+pub const INITIAL_MINERALS: usize = 6000;
 
 // 무기물 3종 A/B/C: (반지름, 강도 hardness, 에너지). A→C 로 단단·크고 에너지↑.
 // 단단한 것(B/C)은 강한 이빨 힘이 있어야 부숴 먹을 수 있고, 큰 것은 큰 입이 필요하다.

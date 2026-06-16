@@ -103,12 +103,40 @@ fn pick_mineral_kind(rng: &mut impl Rng) -> usize {
     0
 }
 
+/// 시작 시 무기물을 미리 대량으로 흩뿌린다 — 초기 개체가 먹이 누적을 기다리다 굶지 않게.
+/// PostStartup 이라 init_food_assets(Startup)가 끝나 FoodAssets 가 준비된 뒤 실행된다.
+fn seed_minerals(mut commands: Commands, assets: Res<FoodAssets>) {
+    let mut rng = rand::rng();
+    for _ in 0..INITIAL_MINERALS.min(MAX_NUTRIENT) {
+        let pos = Vec3::new(
+            rng.random_range(-HALF_X..HALF_X),
+            rng.random_range(-DEPTH..-1.0),
+            rng.random_range(-HALF_Z..HALF_Z),
+        );
+        let kind = pick_mineral_kind(&mut rng);
+        let (radius, hardness, energy) = MINERAL_KINDS[kind];
+        spawn_one(&mut commands, &assets, pos, energy, radius, hardness, kind);
+    }
+}
+
+/// 무기물 생성 주기당 개수 — **런타임 조절용**(설정 패널 -/+ 버튼). 기본값 = MINERAL_PER_SPAWN.
+/// 값을 조절하며 생태계를 실시간으로 지켜볼 수 있다.
+#[derive(Resource)]
+pub struct MineralRate(pub usize);
+
+impl Default for MineralRate {
+    fn default() -> Self {
+        Self(MINERAL_PER_SPAWN)
+    }
+}
+
 /// 외부 무기질이 월드 랜덤 좌표에 주기적으로 생성된다 (에너지의 외부 입력)
 fn spawn_minerals(
     time: Res<Time>,
     mut acc: Local<f32>,
     mut commands: Commands,
     assets: Res<FoodAssets>,
+    rate: Res<MineralRate>,
     food_count: Query<(), With<Food>>,
 ) {
     *acc += time.delta_secs();
@@ -118,7 +146,7 @@ fn spawn_minerals(
     *acc = 0.0;
     let mut n = food_count.iter().count();
     let mut rng = rand::rng();
-    for _ in 0..MINERAL_PER_SPAWN {
+    for _ in 0..rate.0 {
         if n >= MAX_NUTRIENT {
             break;
         }
@@ -195,9 +223,12 @@ pub struct FoodPlugin;
 
 impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, init_food_assets).add_systems(
-            SimStep,
-            (spawn_minerals, food_drift, eat_food).in_set(SimSet::Life),
-        );
+        app.init_resource::<MineralRate>()
+            .add_systems(Startup, init_food_assets)
+            .add_systems(PostStartup, seed_minerals) // 초반 먹이 시딩 (FoodAssets 준비 후)
+            .add_systems(
+                SimStep,
+                (spawn_minerals, food_drift, eat_food).in_set(SimSet::Life),
+            );
     }
 }

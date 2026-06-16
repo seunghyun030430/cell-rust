@@ -12,6 +12,7 @@ mod neural;
 mod panels;
 mod preview;
 mod selection;
+mod settings;
 mod theme;
 
 use bevy::prelude::*;
@@ -32,6 +33,7 @@ use panels::{
 };
 use preview::{setup_preview, update_preview};
 use selection::{highlight_selected, pick_cell};
+use settings::{setup_settings, settings_buttons, update_rate_label};
 use theme::style_buttons;
 
 /// 현재 선택된 셀
@@ -88,6 +90,7 @@ impl Plugin for UiPlugin {
                 Startup,
                 (
                     setup_ui,
+                    setup_settings,
                     setup_hud_camera,
                     config_hud_gizmos,
                     setup_neural_ui,
@@ -127,6 +130,8 @@ impl Plugin for UiPlugin {
                     draw_stat_charts,
                     update_stats_legend,
                     track_cursor_over_ui,
+                    settings_buttons,
+                    update_rate_label,
                 )
                     .in_set(SimSet::Ui),
             );
