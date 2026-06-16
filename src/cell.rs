@@ -358,7 +358,11 @@ fn metabolism(time: Res<Time>, mut cells: Query<(&Transform, &Dna, &mut Cell)>) 
         let area = radius * radius * dna.photo_surface_factor();
         let basking = 1.0 / (1.0 + PHOTO_MOTION_PENALTY * cell.exertion);
         let translucency = (1.0 - PHOTO_OPACITY_COEF * (dna.teeth + dna.hardness)).max(0.0);
-        let income = dna.photosynthesis * light * area * basking * translucency * PHOTO_RATE;
+        let income = if PHOTOSYNTHESIS_ENABLED {
+            dna.photosynthesis * light * area * basking * translucency * PHOTO_RATE
+        } else {
+            0.0 // 광합성 OFF — 에너지는 먹이(포식·무기물 섭취)에서만 온다
+        };
 
         // 지출: (형질 유지비 + 부피 기초대사) × 온도 대사율 + 온도 스트레스 + 유영 비용.
         // 기초대사는 질량(∝ radius³)에 비례 — 채광은 r²로 늘지만 수요는 r³로 늘어,

@@ -37,6 +37,11 @@ pub const TEMP_BOTTOM: f32 = 0.05;
 /// 에너지가 이 값 이하가 되면 굶어 죽는다. 0이 아니라 약간 위로 둬서, 흡혈로 0 근처까지 빨린
 /// 광합성 숙주가 ε 에너지로 영구 생존(불멸 배터리)하는 걸 막는다 — 기생도 자연히 치명적이 됨.
 pub const STARVE_THRESHOLD: f32 = 1.0;
+/// 광합성 전역 스위치. false 면 광합성 수입이 0이고 유전자도 0으로 고정된다(초기·돌연변이 무효).
+/// → 에너지는 오직 먹이(입·이빨로 포식, 입으로 무기물 섭취)에서만. **순수 먹이경쟁 관찰 모드**.
+/// 다시 켜려면 true 로. (이빨·입·섬모 중심의 단순화 — G채널·Producer 역할도 자동으로 사라짐)
+pub const PHOTOSYNTHESIS_ENABLED: bool = false;
+
 /// 광합성 생산 계수. 빛은 '노출 표면적'(∝ radius²)으로만 모인다 — 약한 태양 플럭스가 상한.
 pub const PHOTO_RATE: f32 = 6.0;
 /// 정주성(basking) 제약: 헤엄칠수록(exertion) 광합성 효율이 급락. income ×= 1/(1+이값×exertion).
@@ -47,9 +52,10 @@ pub const PHOTO_MOTION_PENALTY: f32 = 1.5;
 pub const PHOTO_OPACITY_COEF: f32 = 0.5;
 /// 부피(질량 ∝ radius³) 기초대사 계수 — 몸이 커지면 채광(표면적 ∝ r²)으로 감당 못 할 만큼
 /// 수요(r³)가 늘어난다. 큰 몸은 빛만으로 못 살아 포식으로 내몰린다(표면적 vs 부피 법칙).
-pub const BODY_BASAL_COST: f32 = 0.5;
-/// 포식 시 살점 에너지 계수 (반지름² 비례)
-pub const MEAT_VALUE: f32 = 30.0;
+pub const BODY_BASAL_COST: f32 = 0.25;
+/// 포식 시 살점 에너지 계수 (반지름² 비례). 광합성 OFF 세계에선 포식이 사실상 유일한 에너지
+/// 엔진이라 높게 — 낮추면 번식이 멈추고 붕괴한다(실측). 무기물은 희박한 월드라 잘 안 먹힘.
+pub const MEAT_VALUE: f32 = 60.0;
 /// 포식 에너지 흡수 효율
 pub const EAT_EFFICIENCY: f32 = 0.7;
 /// 신경 조직 유지비 (W1 가중치당/초) — 입력·눈이 많을수록 비싸다
@@ -66,7 +72,7 @@ pub const REWARD_GAIN: f32 = 9.0;
 pub const LEARN_COST_COEF: f32 = 0.15;
 
 // ---------- 개체군 ----------
-pub const INITIAL_CELLS: usize = 5000;
+pub const INITIAL_CELLS: usize = 1500;
 /// 이 수 미만이면 외부 유입 개체 스폰 (전멸 방지)
 pub const MIN_POPULATION: usize = 60;
 /// 이 수 이상이면 번식 중단 (과밀 방지).
@@ -82,21 +88,21 @@ pub const APPENDAGE_LOD_DIST: f32 = 150.0;
 // ---------- 무기질 / 영양분 (통일된 먹이 입자) ----------
 /// 죽은 셀이 흩뿌리는 영양분(무기질) 조각 수 — 대량
 pub const CORPSE_CHUNKS: usize = 8;
-/// 영양분 섭취 효율
-pub const NUTRIENT_EFFICIENCY: f32 = 0.6;
-/// 영양분 입자 총수 상한 (성능 보호)
-pub const MAX_NUTRIENT: usize = 4000;
+/// 영양분 섭취 효율. 광합성 OFF 시 먹이가 유일 에너지원이라 1회 수익을 키운다(번식 잉여 확보).
+pub const NUTRIENT_EFFICIENCY: f32 = 1.0;
+/// 영양분 입자 총수 상한 (성능 보호). 광합성 OFF 시 무기물이 먹이사슬 기반이라 상향.
+pub const MAX_NUTRIENT: usize = 8000;
 /// 외부 무기질 생성 주기(초) — 월드 랜덤 좌표에 떨어진다
 pub const MINERAL_SPAWN_INTERVAL: f32 = 0.5;
-/// 한 주기에 생성하는 무기질 개수
-pub const MINERAL_PER_SPAWN: usize = 10;
+/// 한 주기에 생성하는 무기질 개수. 광합성 OFF 시 외부 먹이비가 유일한 에너지 기반이라 대폭 상향.
+pub const MINERAL_PER_SPAWN: usize = 80;
 
 // 무기물 3종 A/B/C: (반지름, 강도 hardness, 에너지). A→C 로 단단·크고 에너지↑.
 // 단단한 것(B/C)은 강한 이빨 힘이 있어야 부숴 먹을 수 있고, 큰 것은 큰 입이 필요하다.
 pub const MINERAL_KINDS: [(f32, f32, f32); 3] = [
-    (0.22, 0.0, 9.0),   // A: 무름·작음 — 누구나(이빨 없어도)
-    (0.34, 0.45, 22.0), // B: 보통 — 어느 정도 이빨 필요
-    (0.50, 0.85, 48.0), // C: 단단·큼·고에너지 — 강한 이빨 + 큰 입
+    (0.22, 0.0, 25.0),   // A: 무름·작음 — 누구나(이빨 없어도)
+    (0.34, 0.45, 60.0),  // B: 보통 — 어느 정도 이빨 필요
+    (0.50, 0.85, 130.0), // C: 단단·큼·고에너지 — 강한 이빨 + 큰 입
 ];
 /// 무기물 생성 시 A/B/C 등장 가중치 (무를수록 흔함)
 pub const MINERAL_WEIGHTS: [f32; 3] = [0.6, 0.3, 0.1];
@@ -105,8 +111,9 @@ pub const MINERAL_WEIGHTS: [f32; 3] = [0.6, 0.3, 0.1];
 /// 입 크기(0~1) → 삼킬 수 있는 먹이 최대 반지름 = MIN + size×RANGE
 pub const MOUTH_MIN_GAPE: f32 = 0.2;
 pub const MOUTH_GAPE_RANGE: f32 = 1.4;
-/// 입 접촉 여유: 입 지점에서 (대상 반지름 + 이 값) 안이면 닿은 것으로 본다
-pub const MOUTH_REACH: f32 = 0.4;
+/// 입 접촉 여유: 입 지점에서 (대상 반지름 + 이 값) 안이면 닿은 것으로 본다.
+/// 광합성 OFF: 희박한 월드에서 섭취 성공률을 올려 부트스트랩되게 크게 잡음(주변 먹이/먹잇감 흡입).
+pub const MOUTH_REACH: f32 = 3.0;
 /// 깨무는 힘 = teeth × (BITE_SIZE_BASE + 반지름). 강도(armor)도 같은 단위로 환산해
 /// "이빨 힘 vs 강도" 대결이 본질이 되게 한다.
 pub const BITE_SIZE_BASE: f32 = 0.5;
@@ -116,7 +123,7 @@ pub const HARDNESS_COST_COEF: f32 = 0.5;
 pub const MOUTH_COST_COEF: f32 = 0.3;
 /// 입은 선택 형질(눈·섬모처럼 가변) — 초기 보유 확률 / 번식 시 생길·사라질 확률.
 /// 입이 없으면 못 먹는다(순수 광합성자). 먹는 개체만 입을 유지한다.
-pub const INITIAL_MOUTH_CHANCE: f32 = 0.6;
+pub const INITIAL_MOUTH_CHANCE: f32 = 0.9; // 광합성 OFF: 입 없으면 즉사라 초기 보유율↑
 pub const MOUTH_ADD_CHANCE: f32 = 0.05;
 pub const MOUTH_REMOVE_CHANCE: f32 = 0.04;
 
@@ -201,7 +208,7 @@ pub const SHAPE_ELONG_STRETCH: f32 = 2.5;
 
 // ---------- 형질 유지비 계수 (dna.maintenance, 에너지/초) ----------
 // 조직마다 유지 비용이 있어 "형질이 많다고 무조건 이득"이 아니게 한다.
-pub const MAINT_BASE: f32 = 0.2; // 기본 생존 유지
+pub const MAINT_BASE: f32 = 0.1; // 기본 생존 유지 (광합성 OFF 부트스트랩 위해 ↓)
 pub const MAINT_SIZE: f32 = 0.2; // 소형 조직 잔여분(부피 기초대사는 BODY_BASAL_COST 로 별도)
 pub const MAINT_TEETH: f32 = 0.6; // 이빨 조직
 pub const MAINT_VISION: f32 = 0.22; // 눈 조직 (시력 합)

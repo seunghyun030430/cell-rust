@@ -104,7 +104,7 @@ impl Dna {
             flatness: rng.random(),
             elongation: rng.random(),
             cilia,
-            photosynthesis: rng.random(),
+            photosynthesis: if PHOTOSYNTHESIS_ENABLED { rng.random() } else { 0.0 },
             teeth: rng.random(),
             hardness: rng.random(),
             mouth: (rng.random::<f32>() < INITIAL_MOUTH_CHANCE)
@@ -215,6 +215,9 @@ impl Dna {
 
         // 신경망 가중치 변이
         child.brain.mutate(MUTATION_CHANCE * 0.5, BRAIN_MUTATION_SIGMA, rng);
+        if !PHOTOSYNTHESIS_ENABLED {
+            child.photosynthesis = 0.0; // 광합성 OFF — 유전자 0 고정(돌연변이 무효화)
+        }
         child
     }
 
